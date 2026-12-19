@@ -1,6 +1,31 @@
+import fs from "node:fs";
+import path from "node:path";
 import { expect, test } from "@playwright/test";
 
 const ORIGIN = "http://localhost:3100";
+const EMAIL_CAPTURE_PATH = path.resolve(
+  process.cwd(),
+  process.env.EMAIL_CAPTURE_FILE ?? "data/e2e-emails.jsonl"
+);
+
+interface CapturedEmailRecord {
+  to: string;
+  subject: string;
+  tag: string;
+  actionUrl: string | null;
+}
+
+function readCapturedEmails(): CapturedEmailRecord[] {
+  if (!fs.existsSync(EMAIL_CAPTURE_PATH)) {
+    return [];
+  }
+  const raw = fs.readFileSync(EMAIL_CAPTURE_PATH, "utf8").trim();
+  if (!raw) return [];
+  return raw
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as CapturedEmailRecord);
+}
 
 test.describe("shadcn-better-admin smoke & security E2E", () => {
   test("redirects unauthenticated visitors from /dashboard to /sign-in and serves strict CSP + security headers", async ({
@@ -25,8 +50,9 @@ test.describe("shadcn-better-admin smoke & security E2E", () => {
     expect(headers["strict-transport-security"]).toContain("max-age=");
   });
 
-  test("exercises full Demo Admin console workflow, RBAC, impersonation isolation, and last-admin protection with 0 console errors", async ({
+  test("exercises full Demo Admin console workflow, invites, user detail recovery, Projects CRUD + RBAC, impersonation isolation, and last-admin protection with 0 console errors", async ({
     page,
+    browser,
   }) => {
     const consoleErrors: string[] = [];
     const pageErrors: string[] = [];
@@ -57,7 +83,61 @@ test.describe("shadcn-better-admin smoke & security E2E", () => {
 
     const sidebarNav = page.getByRole("navigation", { name: "Primary sidebar navigation" });
 
-    // 3. Users & RBAC: search, URL filter persistence, wildcard escaping, create, role, ban, CSV
+    // 3. Projects CRUD (reference module)
+    await sidebarNav.getByRole("link", { name: "Projects", exact: true }).click();
+    await expect(page).toHaveURL(/\/dashboard\/projects/);
+    await expect(page.getByRole("heading", { name: "Projects" })).toBeVisible();
+    await expect(page.getByText("Atlas Billing Migration")).toBeVisible();
+
+    // Filter by status and verify URL persistence across reload (nuqs)
+    await page.getByRole("combobox", { name: "Filter by status" }).click();
+    await page.getByRole("option", { name: "Paused" }).click();
+    await expect(page).toHaveURL(/status=paused/);
+    await page.reload();
+    await expect(page).toHaveURL(/status=paused/);
+    await expect(page.getByText("Legacy CRM Sunset")).toBeVisible();
+    await page.getByRole("button", { name: "Reset" }).click();
+
+    // Verify SQL LIKE/ILIKE wildcard `%` is escaped cleanly on both SQLite and Postgres
+    const projectSearch = page.getByRole("textbox", {
+      name: "Search projects by name or description",
+    });
+    await projectSearch.fill("%");
+    await expect(page.getByText("No projects match the current filters.")).toBeVisible();
+    await page.getByRole("button", { name: "Reset" }).click();
+
+    // Create a project
+    await page.getByRole("button", { name: "New project" }).click();
+    await page.getByLabel("Project name").fill("E2E Governance Pipeline");
+    await page
+      .getByLabel("Description", { exact: true })
+      .fill("Automated release governance checks");
+    await page.getByRole("button", { name: "Create project" }).click();
+    await expect(page.getByText("E2E Governance Pipeline", { exact: true })).toBeVisible();
+
+    // Edit the created project
+    await page.getByRole("button", { name: "Actions for E2E Governance Pipeline" }).click();
+    await page.getByRole("menuitem", { name: "Edit project" }).click();
+    await page.getByLabel("Project name").fill("E2E Governance Pipeline v2");
+    await page.getByRole("button", { name: "Save changes" }).click();
+    await expect(page.getByText("E2E Governance Pipeline v2", { exact: true })).toBeVisible();
+
+    // Verify Projects CSV export
+    const projectsCsvRes = await page.request.get("/api/projects/export");
+    expect(projectsCsvRes.status()).toBe(200);
+    expect(projectsCsvRes.headers()["content-type"]).toContain("text/csv");
+    const projectsCsvText = await projectsCsvRes.text();
+    expect(projectsCsvText).toContain("ID,Name,Description,Status,Owner");
+    expect(projectsCsvText).toContain("E2E Governance Pipeline v2");
+
+    // Delete the created project via AlertDialog
+    await page.getByRole("button", { name: "Actions for E2E Governance Pipeline v2" }).click();
+    await page.getByRole("menuitem", { name: "Delete project" }).click();
+    await expect(page.getByText(/Delete project .*E2E Governance Pipeline v2/)).toBeVisible();
+    await page.getByRole("button", { name: "Delete project" }).click();
+    await expect(page.getByText("E2E Governance Pipeline v2", { exact: true })).toHaveCount(0);
+
+    // 4. Users & RBAC: search, URL filter persistence, wildcard escaping, invite flow, role, ban, CSV
     await sidebarNav.getByRole("link", { name: "Users & RBAC", exact: true }).click();
     await expect(page).toHaveURL(/\/dashboard\/users/);
     await expect(page.getByRole("heading", { name: "Users & RBAC" })).toBeVisible();
@@ -71,49 +151,140 @@ test.describe("shadcn-better-admin smoke & security E2E", () => {
     await expect(page).toHaveURL(/role=editor/);
     await expect(page.getByText("Daniel Kim")).toBeVisible();
 
-    // Reset filters
     await page.getByRole("button", { name: "Reset" }).click();
     await expect(page.getByText("Elena Popescu")).toBeVisible();
 
-    // Verify SQL LIKE wildcard `%` does not match all users
+    // Verify SQL LIKE/ILIKE wildcard `%` does not match all users
     const searchInput = page.getByRole("textbox", { name: "Search users by name or email" });
     await searchInput.fill("%");
     await expect(page.getByText("No users match the current filters.")).toBeVisible();
     await page.getByRole("button", { name: "Reset" }).click();
     await expect(page.getByText("Elena Popescu")).toBeVisible();
 
-    // Create a new user
-    await page.getByRole("button", { name: "Create user" }).click();
-    await page.getByLabel("Full name").fill("E2E Test Operator");
-    await page.getByLabel("Email address").fill("e2e.operator@acme.dev");
-    await page.getByLabel("Temporary password").fill("OperatorPass123!");
-    await page.getByRole("button", { name: "Create account" }).click();
-    await expect(page.getByText("e2e.operator@acme.dev", { exact: true })).toBeVisible();
+    // Invite a new user (no admin-supplied password) and activate via captured email link
+    await page.getByRole("button", { name: "Invite user" }).click();
+    await page.getByLabel("Full name").fill("E2E Invited Operator");
+    await page.getByLabel("Email address").fill("e2e.invited@acme.dev");
+    await page.getByRole("button", { name: "Send invitation" }).click();
+    await expect(page.getByText("e2e.invited@acme.dev", { exact: true })).toBeVisible();
 
-    // Change role for the newly created user
-    await page.getByRole("button", { name: "Actions for E2E Test Operator" }).click();
+    const capturedAfterInvite = readCapturedEmails();
+    const inviteEmail = capturedAfterInvite.find(
+      (msg) => msg.to === "e2e.invited@acme.dev" && msg.tag === "user-invite"
+    );
+    expect(inviteEmail?.actionUrl).toMatch(/\/reset-password\?token=.+&invited=1/);
+
+    // Complete invite activation in an isolated browser context and sign in as the invited user
+    const invitedContext = await browser.newContext({ baseURL: ORIGIN });
+    const invitedPage = await invitedContext.newPage();
+    await invitedPage.goto(inviteEmail!.actionUrl!);
+    await expect(invitedPage.getByText("Accept your invitation")).toBeVisible();
+    await invitedPage.getByLabel("New password", { exact: true }).fill("InvitedPass123!");
+    await invitedPage.getByLabel("Confirm new password", { exact: true }).fill("InvitedPass123!");
+    await invitedPage.getByRole("button", { name: "Set password & activate" }).click();
+    await expect(invitedPage).toHaveURL(/\/sign-in/);
+
+    await invitedPage.getByLabel("Email address", { exact: true }).fill("e2e.invited@acme.dev");
+    await invitedPage.getByLabel("Password", { exact: true }).fill("InvitedPass123!");
+    await invitedPage.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(invitedPage).toHaveURL(/\/dashboard$/);
+
+    // Verify invited viewer RBAC: cannot access admin user detail API (403) or create/edit/delete projects (403)
+    const viewerUserDetailRes = await invitedPage.request.get("/api/users/seed-user-04");
+    expect(viewerUserDetailRes.status()).toBe(403);
+
+    const viewerCreateProject = await invitedPage.request.post("/api/projects", {
+      headers: { origin: ORIGIN },
+      data: { name: "Blocked Viewer Project", status: "active" },
+    });
+    expect(viewerCreateProject.status()).toBe(403);
+
+    const viewerEditProject = await invitedPage.request.patch("/api/projects/seed-project-01", {
+      headers: { origin: ORIGIN },
+      data: { status: "paused" },
+    });
+    expect(viewerEditProject.status()).toBe(403);
+
+    const viewerDeleteProject = await invitedPage.request.delete("/api/projects/seed-project-01", {
+      headers: { origin: ORIGIN },
+    });
+    expect(viewerDeleteProject.status()).toBe(403);
+
+    await invitedPage.goto("/dashboard/users/seed-user-04");
+    await expect(invitedPage.getByText("Administrator access required")).toBeVisible();
+
+    await invitedPage.goto("/dashboard/projects");
+    await expect(invitedPage.getByText("Read-only view")).toBeVisible();
+    await expect(invitedPage.getByRole("button", { name: "New project" })).toHaveCount(0);
+    await invitedContext.close();
+
+    // Change role & suspend the invited user back in the admin session
+    await page.getByRole("button", { name: "Actions for E2E Invited Operator" }).click();
     await page.getByRole("menuitem", { name: "Change role" }).click();
     await page
       .getByRole("dialog")
       .getByRole("button", { name: /Editor/i })
       .click();
     await page.getByRole("dialog").getByRole("button", { name: "Save role" }).click();
-    await expect(page.getByText("Updated E2E Test Operator's role to Editor.")).toBeVisible();
+    await expect(page.getByText("Updated E2E Invited Operator's role to Editor.")).toBeVisible();
 
-    // Suspend (ban) the newly created user
-    await page.getByRole("button", { name: "Actions for E2E Test Operator" }).click();
+    await page.getByRole("button", { name: "Actions for E2E Invited Operator" }).click();
     await page.getByRole("menuitem", { name: "Suspend user" }).click();
     await page.getByLabel("Reason (recorded in audit log)").fill("E2E verification check");
     await page.getByRole("button", { name: "Suspend & revoke sessions" }).click();
     await expect(page.getByText("E2E verification check")).toBeVisible();
 
-    // Verify CSV export endpoint returns safe CSV
+    // Verify Users CSV export endpoint returns safe CSV
     const csvResponse = await page.request.get("/api/users/export?role=admin");
     expect(csvResponse.status()).toBe(200);
     expect(csvResponse.headers()["content-type"]).toContain("text/csv");
     const csvText = await csvResponse.text();
     expect(csvText).toContain("ID,Name,Email,Role");
     expect(csvText).toContain("admin@shadcn-better-admin.dev");
+
+    // 5. Admin User Detail page (/dashboard/users/[id]): sessions, remove 2FA, force password reset
+    await searchInput.fill("daniel.kim@acme.dev");
+    await expect(page.getByText("Daniel Kim")).toBeVisible();
+    await page.getByRole("link", { name: "Daniel Kim" }).click();
+    await expect(page).toHaveURL(/\/dashboard\/users\/seed-user-04$/);
+    await expect(page.getByRole("heading", { name: "Daniel Kim", level: 1 })).toBeVisible();
+    await expect(page.getByText("2FA Enabled")).toBeVisible();
+    await expect(page.getByText("seed-session-daniel-chrome")).toBeVisible();
+    await expect(page.getByText("seed-session-daniel-firefox")).toBeVisible();
+
+    // Revoke one single session via AlertDialog
+    await page.getByRole("button", { name: "Revoke", exact: true }).first().click();
+    await expect(page.getByText("Revoke this session?")).toBeVisible();
+    await page.getByRole("button", { name: "Revoke session" }).click();
+    await expect(page.getByText("Session revoked immediately.")).toBeVisible();
+
+    // Remove 2FA (lost device) via AlertDialog -> critical audit event
+    await page.getByRole("button", { name: "Remove 2FA" }).click();
+    await expect(page.getByText("Remove 2FA for Daniel Kim?")).toBeVisible();
+    await page.getByLabel("Recovery ticket / reason (audit log)").fill("Lost phone IT-901");
+    await page.getByRole("alertdialog").getByRole("button", { name: "Remove 2FA" }).click();
+    await expect(page.getByText("2FA Off")).toBeVisible();
+    await expect(page.getByText("2FA removed by admin").first()).toBeVisible();
+
+    // Force password reset via AlertDialog -> revokes remaining session + emails link + critical audit
+    await page.getByRole("button", { name: "Force reset" }).click();
+    await expect(page.getByText("Force password reset for Daniel Kim?")).toBeVisible();
+    await page
+      .getByLabel("Reason (optional, recorded in audit log)")
+      .fill("Credential rotation check");
+    await page.getByRole("button", { name: "Force reset & revoke sessions" }).click();
+    await expect(page.getByText("No active sessions for this user.")).toBeVisible();
+    await expect(page.getByText("Password reset forced").first()).toBeVisible();
+
+    const capturedAfterReset = readCapturedEmails();
+    const forcedResetEmail = capturedAfterReset.find(
+      (msg) => msg.to === "daniel.kim@acme.dev" && msg.tag === "password-reset"
+    );
+    expect(forcedResetEmail?.actionUrl).toMatch(/\/reset-password\?token=/);
+
+    // Return to Users & RBAC
+    await page.getByRole("link", { name: "Back to Users & RBAC" }).click();
+    await expect(page).toHaveURL(/\/dashboard\/users$/);
 
     // Verify admin CANNOT impersonate another admin (Maya Chen: seed-user-01) -> 403
     const impAdminRes = await page.request.post("/api/auth/admin/impersonate-user", {
@@ -132,7 +303,7 @@ test.describe("shadcn-better-admin smoke & security E2E", () => {
     });
     expect(bulkAllAdminsRes.status()).toBe(409);
 
-    // Verify last-admin protection on single [id] route: demote the 3 other admins, then try to demote/ban sole remaining admin -> 409
+    // Verify last-admin protection on single [id] route: demote 3 other admins, then try to demote/ban sole remaining admin -> 409
     for (const adminId of ["seed-user-01", "seed-user-02", "seed-user-03"]) {
       const res = await page.request.patch(`/api/users/${adminId}`, {
         headers: { origin: ORIGIN },
@@ -152,14 +323,12 @@ test.describe("shadcn-better-admin smoke & security E2E", () => {
     });
     expect(soleAdminBan.status()).toBe(409);
 
-    // Also verify Better Auth built-in /api/auth/admin/set-role enforces last-admin 409
     const builtInSoleAdminDemote = await page.request.post("/api/auth/admin/set-role", {
       headers: { origin: ORIGIN },
       data: { userId: "seed-user-demo-admin", role: "viewer" },
     });
     expect(builtInSoleAdminDemote.status()).toBe(409);
 
-    // Restore the 3 admins so the directory state stays balanced
     for (const adminId of ["seed-user-01", "seed-user-02", "seed-user-03"]) {
       const res = await page.request.patch(`/api/users/${adminId}`, {
         headers: { origin: ORIGIN },
@@ -168,15 +337,35 @@ test.describe("shadcn-better-admin smoke & security E2E", () => {
       expect(res.status()).toBe(200);
     }
 
-    // 4. Admin Impersonation ("View as User"), security lock (403 + UI disabled), and audit attribution
-    await searchInput.fill("daniel.kim@acme.dev");
-    await expect(page.getByText("Daniel Kim")).toBeVisible();
-    await page.getByRole("button", { name: "Actions for Daniel Kim" }).click();
+    // 6. Admin Impersonation ("View as User"), Editor Projects RBAC, security lock (403 + UI disabled), and audit attribution
+    await searchInput.fill("sofia.martinez@acme.dev");
+    await expect(page.getByText("Sofia Martinez")).toBeVisible();
+    await page.getByRole("button", { name: "Actions for Sofia Martinez" }).click();
     await page.getByRole("menuitem", { name: "Impersonate user" }).click();
     await page.getByRole("button", { name: "Start impersonation" }).click();
     await expect(page).toHaveURL(/\/dashboard$/);
     await expect(page.getByText(/Viewing as/i)).toBeVisible();
     await expect(page.getByRole("button", { name: "Stop impersonating" })).toBeVisible();
+
+    // Verify Editor RBAC on Projects: CAN create (201) and edit (200), CANNOT delete (403)
+    const editorCreateProj = await page.request.post("/api/projects", {
+      headers: { origin: ORIGIN },
+      data: { name: "Editor Created Project", status: "active" },
+    });
+    expect(editorCreateProj.status()).toBe(201);
+    const createdProjJson = (await editorCreateProj.json()) as { project: { id: string } };
+    const editorProjId = createdProjJson.project.id;
+
+    const editorEditProj = await page.request.patch(`/api/projects/${editorProjId}`, {
+      headers: { origin: ORIGIN },
+      data: { status: "paused" },
+    });
+    expect(editorEditProj.status()).toBe(200);
+
+    const editorDeleteProj = await page.request.delete(`/api/projects/${editorProjId}`, {
+      headers: { origin: ORIGIN },
+    });
+    expect(editorDeleteProj.status()).toBe(403);
 
     // While impersonating: verify security endpoints are blocked with 403
     const impRevokeOthers = await page.request.delete("/api/security/sessions", {
@@ -228,17 +417,22 @@ test.describe("shadcn-better-admin smoke & security E2E", () => {
     await expect(page).toHaveURL(/\/dashboard\/users/);
     await expect(page.getByRole("button", { name: "Stop impersonating" })).toHaveCount(0);
 
-    // 5. Audit Logs: verify impersonation attribution ("via admin@shadcn-better-admin.dev") + filters + JSON drawer
+    // Clean up the editor-created project as Admin (200)
+    const adminCleanupProj = await page.request.delete(`/api/projects/${editorProjId}`, {
+      headers: { origin: ORIGIN },
+    });
+    expect(adminCleanupProj.status()).toBe(200);
+
+    // 7. Audit Logs: verify impersonation attribution ("via admin@shadcn-better-admin.dev") + filters + JSON drawer
     await sidebarNav.getByRole("link", { name: "Audit Logs", exact: true }).click();
     await expect(page).toHaveURL(/\/dashboard\/audit-logs/);
     await expect(page.getByRole("heading", { name: "Security & Audit Logs" })).toBeVisible();
     await expect(page.getByText("Impersonation stopped").first()).toBeVisible();
 
-    // Inspect the profile.updated event triggered while impersonating Daniel Kim
     const profileUpdatedRow = page
       .locator("tbody tr")
       .filter({ hasText: "Profile updated" })
-      .filter({ hasText: "daniel.kim@acme.dev" })
+      .filter({ hasText: "sofia.martinez@acme.dev" })
       .first();
     await expect(profileUpdatedRow).toBeVisible();
     await profileUpdatedRow.getByRole("button", { name: "Inspect" }).click();
@@ -246,14 +440,13 @@ test.describe("shadcn-better-admin smoke & security E2E", () => {
     await expect(page.getByText("Metadata JSON")).toBeVisible();
     await page.getByRole("button", { name: "Close panel" }).click();
 
-    // Verify URL persistence on severity filter
     await page.getByRole("combobox", { name: "Filter by severity" }).click();
     await page.getByRole("option", { name: "Critical" }).click();
     await expect(page).toHaveURL(/severity=critical/);
     await page.reload();
     await expect(page).toHaveURL(/severity=critical/);
 
-    // 6. Account Security (as real Admin): Active Sessions + AlertDialog revocation
+    // 8. Account Security (as real Admin): Active Sessions + AlertDialog revocation
     await sidebarNav.getByRole("link", { name: "Security & 2FA", exact: true }).click();
     await expect(page).toHaveURL(/\/dashboard\/settings\/security/);
     await expect(page.getByText("Two-Factor Authentication (TOTP)")).toBeVisible();
@@ -268,7 +461,7 @@ test.describe("shadcn-better-admin smoke & security E2E", () => {
     await page.getByRole("button", { name: "Revoke session" }).click();
     await expect(revokeButtons).toHaveCount(initialRevokeCount - 1);
 
-    // 7. Profile & Preferences: Theme switching & Display Density persistence
+    // 9. Profile & Preferences: Theme switching & Display Density persistence
     await sidebarNav.getByRole("link", { name: "Profile & Preferences", exact: true }).click();
     await expect(page).toHaveURL(/\/dashboard\/settings\/profile/);
     await page.getByRole("button", { name: /Dark Obsidian charcoal/i }).click();
@@ -283,12 +476,12 @@ test.describe("shadcn-better-admin smoke & security E2E", () => {
     await page.getByRole("button", { name: /Comfortable/i }).click();
     await expect(page.locator("html")).toHaveAttribute("data-density", "comfortable");
 
-    // 8. Command Palette (Ctrl+K)
+    // 10. Command Palette (Ctrl+K)
     await page.keyboard.press("Control+k");
     await expect(page.getByPlaceholder("Type a command or navigate...")).toBeVisible();
     await page.keyboard.press("Escape");
 
-    // 9. Verify zero runtime console/page/CSP errors
+    // 11. Verify zero runtime console/page/CSP errors
     expect(pageErrors).toEqual([]);
     expect(consoleErrors).toEqual([]);
   });
