@@ -16,9 +16,6 @@ COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 RUN mkdir -p public
 ENV NODE_ENV=production
-# Placeholder used only during static build analysis; inject the real secret at runtime.
-ENV BETTER_AUTH_SECRET="docker-build-placeholder-secret-replace-at-runtime-32"
-ENV BETTER_AUTH_URL="http://localhost:3000"
 ENV DATABASE_URL="file:./data/app.db"
 ENV DEMO_MODE="false"
 RUN npm run build

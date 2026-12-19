@@ -5,7 +5,9 @@ import { defineConfig, devices } from "@playwright/test";
 const PORT = 3100;
 const BASE_URL = `http://localhost:${PORT}`;
 const PROBE_URL = `http://[::1]:${PORT}/sign-in`;
-const hasBuild = fs.existsSync(path.join(process.cwd(), ".next", "BUILD_ID"));
+const hasStandaloneBuild = fs.existsSync(
+  path.join(process.cwd(), ".next", "standalone", "server.js")
+);
 
 export default defineConfig({
   testDir: "./e2e",
@@ -29,8 +31,8 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: hasBuild
-      ? `node scripts/reset-db.mjs && ./node_modules/.bin/next start -H :: -p ${PORT}`
+    command: hasStandaloneBuild
+      ? `node scripts/reset-db.mjs && node scripts/start-standalone.mjs`
       : `node scripts/reset-db.mjs && ./node_modules/.bin/next dev -H :: -p ${PORT}`,
     url: PROBE_URL,
     reuseExistingServer: false,
@@ -39,6 +41,8 @@ export default defineConfig({
     timeout: 60_000,
     env: {
       ...process.env,
+      PORT: String(PORT),
+      HOSTNAME: "::",
       BETTER_AUTH_SECRET:
         process.env.BETTER_AUTH_SECRET ?? "e2e-test-only-placeholder-secret-32-chars",
       BETTER_AUTH_URL: BASE_URL,
