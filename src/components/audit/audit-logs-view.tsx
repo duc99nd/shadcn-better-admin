@@ -403,6 +403,7 @@ export function AuditLogsView() {
                   <SelectItem value="users">Users</SelectItem>
                   <SelectItem value="session">Session</SelectItem>
                   <SelectItem value="profile">Profile</SelectItem>
+                  <SelectItem value="projects">Projects</SelectItem>
                 </SelectContent>
               </Select>
 

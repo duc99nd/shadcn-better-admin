@@ -12,7 +12,7 @@ const exportQuerySchema = z.object({
   search: z.string().trim().max(120).optional().default(""),
   action: z.string().trim().max(80).optional().default("all"),
   category: z
-    .enum(["all", "auth", "security", "users", "session", "profile"])
+    .enum(["all", "auth", "security", "users", "session", "profile", "projects"])
     .optional()
     .default("all"),
   severity: z.enum(["all", "info", "warning", "critical"]).optional().default("all"),

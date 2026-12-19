@@ -1,4 +1,4 @@
-export type AuditCategory = "auth" | "security" | "users" | "session" | "profile";
+export type AuditCategory = "auth" | "security" | "users" | "session" | "profile" | "projects";
 export type AuditSeverity = "info" | "warning" | "critical";
 
 export const AUDIT_ACTIONS = [
@@ -24,6 +24,15 @@ export const AUDIT_ACTIONS = [
   "user.impersonated",
   "user.impersonation_stopped",
   "profile.updated",
+  "auth.email_verification_sent",
+  "auth.email_verified",
+  "user.invited",
+  "user.sessions_revoked_by_admin",
+  "user.password_reset_forced",
+  "user.two_factor_removed",
+  "project.created",
+  "project.updated",
+  "project.deleted",
 ] as const;
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
@@ -118,6 +127,31 @@ export const AUDIT_ACTION_META: Record<
     category: "profile",
     severity: "info",
   },
+  "auth.email_verification_sent": {
+    label: "Verification email sent",
+    category: "auth",
+    severity: "info",
+  },
+  "auth.email_verified": { label: "Email verified", category: "auth", severity: "info" },
+  "user.invited": { label: "User invited", category: "users", severity: "info" },
+  "user.sessions_revoked_by_admin": {
+    label: "Sessions revoked by admin",
+    category: "users",
+    severity: "warning",
+  },
+  "user.password_reset_forced": {
+    label: "Password reset forced",
+    category: "users",
+    severity: "critical",
+  },
+  "user.two_factor_removed": {
+    label: "2FA removed by admin",
+    category: "users",
+    severity: "critical",
+  },
+  "project.created": { label: "Project created", category: "projects", severity: "info" },
+  "project.updated": { label: "Project updated", category: "projects", severity: "info" },
+  "project.deleted": { label: "Project deleted", category: "projects", severity: "warning" },
 };
 
 export function getAuditActionLabel(action: string): string {
