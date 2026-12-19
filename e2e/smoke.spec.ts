@@ -1,0 +1,311 @@
+import { expect, test } from "@playwright/test";
+
+const ORIGIN = "http://localhost:3100";
+
+test.describe("shadcn-better-admin smoke & security E2E", () => {
+  test("redirects unauthenticated visitors from /dashboard to /sign-in and serves strict CSP + security headers", async ({
+    page,
+  }) => {
+    const response = await page.goto("/dashboard");
+    await expect(page).toHaveURL(/\/sign-in/);
+    await expect(page.getByText("Sign in to your console")).toBeVisible();
+
+    const headers = response?.headers() ?? {};
+    const csp = headers["content-security-policy"] ?? "";
+    expect(csp).toContain("default-src 'self'");
+    expect(csp).toContain("object-src 'none'");
+    expect(csp).toContain("base-uri 'self'");
+    expect(csp).toContain("form-action 'self'");
+    expect(csp).toContain("frame-ancestors 'none'");
+    expect(csp).toMatch(/'nonce-[^']+'/);
+    expect(headers["x-content-type-options"]).toBe("nosniff");
+    expect(headers["x-frame-options"]).toBe("DENY");
+    expect(headers["referrer-policy"]).toBe("strict-origin-when-cross-origin");
+    // Production server (next start) emits HSTS
+    expect(headers["strict-transport-security"]).toContain("max-age=");
+  });
+
+  test("exercises full Demo Admin console workflow, RBAC, impersonation isolation, and last-admin protection with 0 console errors", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+
+    page.on("console", (msg) => {
+      if (msg.type() === "error") {
+        consoleErrors.push(msg.text());
+      }
+    });
+    page.on("pageerror", (error) => {
+      pageErrors.push(error.message);
+    });
+
+    // 1. Demo Admin Login
+    await page.goto("/sign-in");
+    await expect(page.getByText("Demo Admin Workspace")).toBeVisible();
+    await page.getByRole("button", { name: "Demo login" }).click();
+    await expect(page).toHaveURL(/\/dashboard$/);
+
+    // 2. Overview: 4 KPIs, charts, and recent events
+    await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
+    await expect(page.getByText("Total Users", { exact: true })).toBeVisible();
+    await expect(page.getByText("2FA Adoption", { exact: true })).toBeVisible();
+    await expect(page.getByText("Active Sessions", { exact: true })).toBeVisible();
+    await expect(page.getByText("Audit Events (7d)", { exact: true })).toBeVisible();
+    await expect(page.getByText("Authentication & Security Activity")).toBeVisible();
+    await expect(page.getByText("Recent Security & Audit Events")).toBeVisible();
+
+    const sidebarNav = page.getByRole("navigation", { name: "Primary sidebar navigation" });
+
+    // 3. Users & RBAC: search, URL filter persistence, wildcard escaping, create, role, ban, CSV
+    await sidebarNav.getByRole("link", { name: "Users & RBAC", exact: true }).click();
+    await expect(page).toHaveURL(/\/dashboard\/users/);
+    await expect(page.getByRole("heading", { name: "Users & RBAC" })).toBeVisible();
+    await expect(page.getByText("Elena Popescu")).toBeVisible();
+
+    // Filter by role and verify URL persistence across reload (nuqs)
+    await page.getByRole("combobox", { name: "Filter by role" }).click();
+    await page.getByRole("option", { name: "Editor" }).click();
+    await expect(page).toHaveURL(/role=editor/);
+    await page.reload();
+    await expect(page).toHaveURL(/role=editor/);
+    await expect(page.getByText("Daniel Kim")).toBeVisible();
+
+    // Reset filters
+    await page.getByRole("button", { name: "Reset" }).click();
+    await expect(page.getByText("Elena Popescu")).toBeVisible();
+
+    // Verify SQL LIKE wildcard `%` does not match all users
+    const searchInput = page.getByRole("textbox", { name: "Search users by name or email" });
+    await searchInput.fill("%");
+    await expect(page.getByText("No users match the current filters.")).toBeVisible();
+    await page.getByRole("button", { name: "Reset" }).click();
+    await expect(page.getByText("Elena Popescu")).toBeVisible();
+
+    // Create a new user
+    await page.getByRole("button", { name: "Create user" }).click();
+    await page.getByLabel("Full name").fill("E2E Test Operator");
+    await page.getByLabel("Email address").fill("e2e.operator@acme.dev");
+    await page.getByLabel("Temporary password").fill("OperatorPass123!");
+    await page.getByRole("button", { name: "Create account" }).click();
+    await expect(page.getByText("e2e.operator@acme.dev", { exact: true })).toBeVisible();
+
+    // Change role for the newly created user
+    await page.getByRole("button", { name: "Actions for E2E Test Operator" }).click();
+    await page.getByRole("menuitem", { name: "Change role" }).click();
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: /Editor/i })
+      .click();
+    await page.getByRole("dialog").getByRole("button", { name: "Save role" }).click();
+    await expect(page.getByText("Updated E2E Test Operator's role to Editor.")).toBeVisible();
+
+    // Suspend (ban) the newly created user
+    await page.getByRole("button", { name: "Actions for E2E Test Operator" }).click();
+    await page.getByRole("menuitem", { name: "Suspend user" }).click();
+    await page.getByLabel("Reason (recorded in audit log)").fill("E2E verification check");
+    await page.getByRole("button", { name: "Suspend & revoke sessions" }).click();
+    await expect(page.getByText("E2E verification check")).toBeVisible();
+
+    // Verify CSV export endpoint returns safe CSV
+    const csvResponse = await page.request.get("/api/users/export?role=admin");
+    expect(csvResponse.status()).toBe(200);
+    expect(csvResponse.headers()["content-type"]).toContain("text/csv");
+    const csvText = await csvResponse.text();
+    expect(csvText).toContain("ID,Name,Email,Role");
+    expect(csvText).toContain("admin@shadcn-better-admin.dev");
+
+    // Verify admin CANNOT impersonate another admin (Maya Chen: seed-user-01) -> 403
+    const impAdminRes = await page.request.post("/api/auth/admin/impersonate-user", {
+      headers: { origin: ORIGIN },
+      data: { userId: "seed-user-01" },
+    });
+    expect(impAdminRes.status()).toBe(403);
+
+    // Verify last-admin protection on bulk route (all 4 seeded admins -> 409)
+    const bulkAllAdminsRes = await page.request.post("/api/users/bulk", {
+      headers: { origin: ORIGIN },
+      data: {
+        action: "ban",
+        userIds: ["seed-user-demo-admin", "seed-user-01", "seed-user-02", "seed-user-03"],
+      },
+    });
+    expect(bulkAllAdminsRes.status()).toBe(409);
+
+    // Verify last-admin protection on single [id] route: demote the 3 other admins, then try to demote/ban sole remaining admin -> 409
+    for (const adminId of ["seed-user-01", "seed-user-02", "seed-user-03"]) {
+      const res = await page.request.patch(`/api/users/${adminId}`, {
+        headers: { origin: ORIGIN },
+        data: { action: "set_role", role: "editor" },
+      });
+      expect(res.status()).toBe(200);
+    }
+    const soleAdminDemote = await page.request.patch("/api/users/seed-user-demo-admin", {
+      headers: { origin: ORIGIN },
+      data: { action: "set_role", role: "viewer" },
+    });
+    expect(soleAdminDemote.status()).toBe(409);
+
+    const soleAdminBan = await page.request.patch("/api/users/seed-user-demo-admin", {
+      headers: { origin: ORIGIN },
+      data: { action: "ban", banReason: "Should be blocked" },
+    });
+    expect(soleAdminBan.status()).toBe(409);
+
+    // Also verify Better Auth built-in /api/auth/admin/set-role enforces last-admin 409
+    const builtInSoleAdminDemote = await page.request.post("/api/auth/admin/set-role", {
+      headers: { origin: ORIGIN },
+      data: { userId: "seed-user-demo-admin", role: "viewer" },
+    });
+    expect(builtInSoleAdminDemote.status()).toBe(409);
+
+    // Restore the 3 admins so the directory state stays balanced
+    for (const adminId of ["seed-user-01", "seed-user-02", "seed-user-03"]) {
+      const res = await page.request.patch(`/api/users/${adminId}`, {
+        headers: { origin: ORIGIN },
+        data: { action: "set_role", role: "admin" },
+      });
+      expect(res.status()).toBe(200);
+    }
+
+    // 4. Admin Impersonation ("View as User"), security lock (403 + UI disabled), and audit attribution
+    await searchInput.fill("daniel.kim@acme.dev");
+    await expect(page.getByText("Daniel Kim")).toBeVisible();
+    await page.getByRole("button", { name: "Actions for Daniel Kim" }).click();
+    await page.getByRole("menuitem", { name: "Impersonate user" }).click();
+    await page.getByRole("button", { name: "Start impersonation" }).click();
+    await expect(page).toHaveURL(/\/dashboard$/);
+    await expect(page.getByText(/Viewing as/i)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Stop impersonating" })).toBeVisible();
+
+    // While impersonating: verify security endpoints are blocked with 403
+    const impRevokeOthers = await page.request.delete("/api/security/sessions", {
+      headers: { origin: ORIGIN },
+    });
+    expect(impRevokeOthers.status()).toBe(403);
+
+    const impRevokeSingle = await page.request.delete("/api/security/sessions/seed-session-macos", {
+      headers: { origin: ORIGIN },
+    });
+    expect(impRevokeSingle.status()).toBe(403);
+
+    const impChangePw = await page.request.post("/api/auth/change-password", {
+      headers: { origin: ORIGIN },
+      data: { currentPassword: "DemoUser1234!", newPassword: "NewPassword123!" },
+    });
+    expect(impChangePw.status()).toBe(403);
+
+    const impEnable2fa = await page.request.post("/api/auth/two-factor/enable", {
+      headers: { origin: ORIGIN },
+      data: { password: "DemoUser1234!" },
+    });
+    expect(impEnable2fa.status()).toBe(403);
+
+    const impChangeEmail = await page.request.post("/api/auth/change-email", {
+      headers: { origin: ORIGIN },
+      data: { newEmail: "hijack@evil.example" },
+    });
+    expect(impChangeEmail.status()).toBe(403);
+
+    // Visit Security Settings while impersonating: verify lock notice and disabled buttons
+    await sidebarNav.getByRole("link", { name: "Security & 2FA", exact: true }).click();
+    await expect(page).toHaveURL(/\/dashboard\/settings\/security/);
+    await expect(
+      page.getByText(/Account security controls .* are locked while impersonating/i)
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: "Update password" })).toBeDisabled();
+    await expect(page.getByRole("button", { name: /Revoke other sessions/i })).toBeDisabled();
+
+    // Perform an allowed non-security mutation while impersonating (density preference) to verify centralized audit attribution
+    const impPrefRes = await page.request.patch("/api/profile/preferences", {
+      headers: { origin: ORIGIN },
+      data: { density: "compact" },
+    });
+    expect(impPrefRes.status()).toBe(200);
+
+    // Stop impersonating and return to Demo Admin
+    await page.getByRole("button", { name: "Stop impersonating" }).click();
+    await expect(page).toHaveURL(/\/dashboard\/users/);
+    await expect(page.getByRole("button", { name: "Stop impersonating" })).toHaveCount(0);
+
+    // 5. Audit Logs: verify impersonation attribution ("via admin@shadcn-better-admin.dev") + filters + JSON drawer
+    await sidebarNav.getByRole("link", { name: "Audit Logs", exact: true }).click();
+    await expect(page).toHaveURL(/\/dashboard\/audit-logs/);
+    await expect(page.getByRole("heading", { name: "Security & Audit Logs" })).toBeVisible();
+    await expect(page.getByText("Impersonation stopped").first()).toBeVisible();
+
+    // Inspect the profile.updated event triggered while impersonating Daniel Kim
+    const profileUpdatedRow = page
+      .locator("tbody tr")
+      .filter({ hasText: "Profile updated" })
+      .filter({ hasText: "daniel.kim@acme.dev" })
+      .first();
+    await expect(profileUpdatedRow).toBeVisible();
+    await profileUpdatedRow.getByRole("button", { name: "Inspect" }).click();
+    await expect(page.getByText("via admin@shadcn-better-admin.dev")).toBeVisible();
+    await expect(page.getByText("Metadata JSON")).toBeVisible();
+    await page.getByRole("button", { name: "Close panel" }).click();
+
+    // Verify URL persistence on severity filter
+    await page.getByRole("combobox", { name: "Filter by severity" }).click();
+    await page.getByRole("option", { name: "Critical" }).click();
+    await expect(page).toHaveURL(/severity=critical/);
+    await page.reload();
+    await expect(page).toHaveURL(/severity=critical/);
+
+    // 6. Account Security (as real Admin): Active Sessions + AlertDialog revocation
+    await sidebarNav.getByRole("link", { name: "Security & 2FA", exact: true }).click();
+    await expect(page).toHaveURL(/\/dashboard\/settings\/security/);
+    await expect(page.getByText("Two-Factor Authentication (TOTP)")).toBeVisible();
+    await expect(page.getByText("Active Sessions", { exact: true })).toBeVisible();
+    await expect(page.getByText("Current session")).toBeVisible();
+
+    const revokeButtons = page.getByRole("button", { name: "Revoke", exact: true });
+    const initialRevokeCount = await revokeButtons.count();
+    expect(initialRevokeCount).toBeGreaterThan(0);
+    await revokeButtons.first().click();
+    await expect(page.getByText("Revoke this session?")).toBeVisible();
+    await page.getByRole("button", { name: "Revoke session" }).click();
+    await expect(revokeButtons).toHaveCount(initialRevokeCount - 1);
+
+    // 7. Profile & Preferences: Theme switching & Display Density persistence
+    await sidebarNav.getByRole("link", { name: "Profile & Preferences", exact: true }).click();
+    await expect(page).toHaveURL(/\/dashboard\/settings\/profile/);
+    await page.getByRole("button", { name: /Dark Obsidian charcoal/i }).click();
+    await expect(page.locator("html")).toHaveClass(/dark/);
+    await page.getByRole("button", { name: /Light Pure white/i }).click();
+    await expect(page.locator("html")).not.toHaveClass(/dark/);
+
+    await page.getByRole("button", { name: /Compact/i }).click();
+    await expect(page.locator("html")).toHaveAttribute("data-density", "compact");
+    await page.reload();
+    await expect(page.locator("html")).toHaveAttribute("data-density", "compact");
+    await page.getByRole("button", { name: /Comfortable/i }).click();
+    await expect(page.locator("html")).toHaveAttribute("data-density", "comfortable");
+
+    // 8. Command Palette (Ctrl+K)
+    await page.keyboard.press("Control+k");
+    await expect(page.getByPlaceholder("Type a command or navigate...")).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    // 9. Verify zero runtime console/page/CSP errors
+    expect(pageErrors).toEqual([]);
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test("enforces Better Auth rate limit (429) on password reset requests", async ({ request }) => {
+    const statuses: number[] = [];
+    for (let i = 0; i < 6; i += 1) {
+      const res = await request.post("/api/auth/request-password-reset", {
+        headers: { origin: ORIGIN },
+        data: {
+          email: "ratelimit-check@acme.dev",
+          redirectTo: `${ORIGIN}/reset-password`,
+        },
+      });
+      statuses.push(res.status());
+    }
+    expect(statuses.slice(0, 5).every((code) => code !== 429)).toBe(true);
+    expect(statuses[5]).toBe(429);
+  });
+});

@@ -1,0 +1,624 @@
+import { betterAuth } from "better-auth";
+import { drizzleAdapter } from "better-auth/adapters/drizzle";
+import {
+  APIError,
+  createAuthMiddleware,
+  getAuthoritativeSessionFromCtx,
+  isAPIError,
+} from "better-auth/api";
+import { nextCookies } from "better-auth/next-js";
+import { admin } from "better-auth/plugins/admin";
+import { twoFactor } from "better-auth/plugins/two-factor";
+import { eq } from "drizzle-orm";
+import { headers } from "next/headers";
+import { db, schema } from "@/db";
+import { assertAdminsRemain, LastAdminError } from "@/lib/admin-invariants";
+import { extractRequestContext, recordAuditLog } from "@/lib/audit";
+import { getAuthBaseUrl, getAuthSecret, isTrustedProxy } from "@/lib/env";
+import { ac, roles } from "@/lib/permissions";
+
+function asRecord(value: unknown): Record<string, unknown> {
+  if (typeof value === "object" && value !== null) {
+    return value as Record<string, unknown>;
+  }
+  return {};
+}
+
+function getString(obj: Record<string, unknown>, key: string): string | undefined {
+  const val = obj[key];
+  return typeof val === "string" ? val : undefined;
+}
+
+const IMPERSONATION_BLOCKED_PATHS = new Set<string>([
+  "/change-password",
+  "/set-password",
+  "/change-email",
+  "/delete-user",
+  "/two-factor/enable",
+  "/two-factor/disable",
+  "/two-factor/generate-backup-codes",
+  "/two-factor/get-totp-uri",
+  "/two-factor/verify-totp",
+  "/two-factor/verify-backup-code",
+  "/revoke-session",
+  "/revoke-other-sessions",
+  "/revoke-sessions",
+]);
+
+async function resolveImpersonatorMeta(
+  impersonatedById: string | null | undefined
+): Promise<Record<string, unknown>> {
+  if (!impersonatedById) {
+    return {};
+  }
+  const [adminUser] = await db
+    .select({ id: schema.user.id, email: schema.user.email })
+    .from(schema.user)
+    .where(eq(schema.user.id, impersonatedById))
+    .limit(1);
+
+  return {
+    impersonatedBy: {
+      id: impersonatedById,
+      email: adminUser?.email ?? "unknown-admin",
+    },
+  };
+}
+
+const socialProviders: {
+  github?: { clientId: string; clientSecret: string };
+  google?: { clientId: string; clientSecret: string };
+} = {};
+
+if (process.env.GITHUB_CLIENT_ID && process.env.GITHUB_CLIENT_SECRET) {
+  socialProviders.github = {
+    clientId: process.env.GITHUB_CLIENT_ID,
+    clientSecret: process.env.GITHUB_CLIENT_SECRET,
+  };
+}
+
+if (process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET) {
+  socialProviders.google = {
+    clientId: process.env.GOOGLE_CLIENT_ID,
+    clientSecret: process.env.GOOGLE_CLIENT_SECRET,
+  };
+}
+
+export const auth = betterAuth({
+  appName: "shadcn-better-admin",
+  secret: getAuthSecret(),
+  baseURL: getAuthBaseUrl(),
+  database: drizzleAdapter(db, {
+    provider: "sqlite",
+    schema,
+  }),
+  emailAndPassword: {
+    enabled: true,
+    minPasswordLength: 8,
+    maxPasswordLength: 128,
+    async sendResetPassword({ user, url }) {
+      if (process.env.NODE_ENV !== "production") {
+        console.info(
+          `[auth:reset-password] Local dev password reset URL for ${user.email}: ${url}`
+        );
+      }
+      await recordAuditLog({
+        action: "auth.password_reset_requested",
+        category: "auth",
+        severity: "warning",
+        actorId: user.id,
+        actorEmail: user.email,
+        actorName: user.name,
+        targetType: "user",
+        targetId: user.id,
+        targetLabel: user.email,
+        metadata: {
+          channel: process.env.NODE_ENV !== "production" ? "dev-console" : "email-provider",
+        },
+      });
+    },
+  },
+  socialProviders,
+  session: {
+    expiresIn: 60 * 60 * 24 * 7,
+    updateAge: 60 * 60 * 24,
+    // Keep cookieCache disabled so bans, role updates, and session revocations take effect immediately.
+    cookieCache: {
+      enabled: false,
+    },
+  },
+  advanced: {
+    ipAddress: {
+      ipAddressHeaders: isTrustedProxy() ? ["x-forwarded-for", "x-real-ip"] : [],
+    },
+  },
+  // Explicit rate limiting with tight custom rules on sensitive auth endpoints.
+  // Note: `storage: "memory"` is scoped per Node.js process/instance. For multi-replica
+  // production deployments, configure Redis secondaryStorage or `storage: "database"`.
+  rateLimit: {
+    enabled: true,
+    window: 60,
+    max: 100,
+    storage: "memory",
+    customRules: {
+      "/sign-in/email": { window: 60, max: 10 },
+      "/two-factor/verify-totp": { window: 60, max: 5 },
+      "/two-factor/verify-backup-code": { window: 60, max: 5 },
+      "/forget-password": { window: 300, max: 5 },
+      "/request-password-reset": { window: 300, max: 5 },
+    },
+  },
+  hooks: {
+    before: createAuthMiddleware(async (ctx) => {
+      if (IMPERSONATION_BLOCKED_PATHS.has(ctx.path)) {
+        const active = await getAuthoritativeSessionFromCtx<
+          Record<string, unknown>,
+          { impersonatedBy?: string | null }
+        >(ctx);
+
+        if (active?.session.impersonatedBy) {
+          throw new APIError("FORBIDDEN", {
+            message:
+              "Security actions (password, 2FA, email, session revocation) are disabled while impersonating another user.",
+          });
+        }
+        return;
+      }
+
+      // Also enforce last-admin invariant on Better Auth built-in admin mutation endpoints
+      if (
+        ctx.path === "/admin/set-role" ||
+        ctx.path === "/admin/ban-user" ||
+        ctx.path === "/admin/remove-user"
+      ) {
+        const body = asRecord(ctx.body);
+        const targetUserId = getString(body, "userId");
+        const nextRole = getString(body, "role");
+        const wouldRemoveAdmin =
+          ctx.path === "/admin/ban-user" ||
+          ctx.path === "/admin/remove-user" ||
+          (ctx.path === "/admin/set-role" && nextRole !== "admin");
+
+        if (targetUserId && wouldRemoveAdmin) {
+          try {
+            await assertAdminsRemain(db, [targetUserId]);
+          } catch (error) {
+            if (error instanceof LastAdminError) {
+              throw new APIError("CONFLICT", { message: error.message });
+            }
+            throw error;
+          }
+        }
+      }
+    }),
+    after: createAuthMiddleware(async (ctx) => {
+      const path = ctx.path;
+      const returned = ctx.context.returned;
+      const failed = isAPIError(returned) || returned instanceof Error;
+      const body = asRecord(ctx.body);
+      const { ipAddress, userAgent } = extractRequestContext(ctx.headers);
+      const activeSession = ctx.context.newSession ?? ctx.context.session;
+      const actor = activeSession?.user;
+      const activeSessionRecord = asRecord(activeSession?.session);
+      const impersonatedById = getString(activeSessionRecord, "impersonatedBy");
+      const impersonationMeta =
+        path === "/admin/impersonate-user" || path === "/admin/stop-impersonating"
+          ? {}
+          : await resolveImpersonatorMeta(impersonatedById);
+
+      if (path === "/sign-in/email") {
+        if (failed) {
+          const attemptedEmail = getString(body, "email") ?? "unknown";
+          await recordAuditLog({
+            action: "auth.sign_in_failed",
+            category: "auth",
+            severity: "warning",
+            actorEmail: attemptedEmail,
+            actorName: attemptedEmail,
+            ipAddress,
+            userAgent,
+            metadata: {
+              method: "email",
+              reason: returned instanceof Error ? returned.message : "invalid_credentials",
+            },
+          });
+          return;
+        }
+        if (actor) {
+          await recordAuditLog({
+            action: "auth.sign_in",
+            category: "auth",
+            severity: "info",
+            actorId: actor.id,
+            actorEmail: actor.email,
+            actorName: actor.name,
+            targetType: "session",
+            targetId: activeSession?.session.id ?? null,
+            targetLabel: actor.email,
+            ipAddress,
+            userAgent,
+            metadata: { method: "email", ...impersonationMeta },
+          });
+        }
+        return;
+      }
+
+      if (path === "/two-factor/verify-totp" || path === "/two-factor/verify-backup-code") {
+        const method = path === "/two-factor/verify-totp" ? "totp" : "backup_code";
+        if (failed) {
+          await recordAuditLog({
+            action: "security.2fa_failed",
+            category: "security",
+            severity: "warning",
+            actorId: actor?.id ?? null,
+            actorEmail: actor?.email ?? "pending-2fa-challenge",
+            actorName: actor?.name ?? "Two-Factor Challenge",
+            targetType: "account",
+            targetId: actor?.id ?? null,
+            targetLabel: actor?.email ?? "pending-2fa-challenge",
+            ipAddress,
+            userAgent,
+            metadata: {
+              method,
+              reason: returned instanceof Error ? returned.message : "invalid_code",
+            },
+          });
+          return;
+        }
+        if (actor) {
+          await recordAuditLog({
+            action: "security.2fa_verified",
+            category: "security",
+            severity: "info",
+            actorId: actor.id,
+            actorEmail: actor.email,
+            actorName: actor.name,
+            targetType: "account",
+            targetId: actor.id,
+            targetLabel: actor.email,
+            ipAddress,
+            userAgent,
+            metadata: { method, ...impersonationMeta },
+          });
+        }
+        return;
+      }
+
+      if (failed) {
+        return;
+      }
+
+      if (path === "/reset-password") {
+        await recordAuditLog({
+          action: "security.password_reset_completed",
+          category: "security",
+          severity: "warning",
+          actorId: actor?.id ?? null,
+          actorEmail: actor?.email ?? "password-reset-token",
+          actorName: actor?.name ?? "Password Reset",
+          targetType: "account",
+          targetId: actor?.id ?? null,
+          targetLabel: actor?.email ?? "account-recovery",
+          ipAddress,
+          userAgent,
+          metadata: { method: "reset_token" },
+        });
+        return;
+      }
+
+      if (path === "/sign-up/email" && actor) {
+        await recordAuditLog({
+          action: "auth.sign_up",
+          category: "auth",
+          severity: "info",
+          actorId: actor.id,
+          actorEmail: actor.email,
+          actorName: actor.name,
+          targetType: "user",
+          targetId: actor.id,
+          targetLabel: actor.email,
+          ipAddress,
+          userAgent,
+          metadata: { method: "email" },
+        });
+        return;
+      }
+
+      if (path === "/sign-out" && actor) {
+        await recordAuditLog({
+          action: "auth.sign_out",
+          category: "auth",
+          severity: "info",
+          actorId: actor.id,
+          actorEmail: actor.email,
+          actorName: actor.name,
+          targetType: "session",
+          targetId: activeSession?.session.id ?? null,
+          targetLabel: actor.email,
+          ipAddress,
+          userAgent,
+          metadata: { ...impersonationMeta },
+        });
+        return;
+      }
+
+      if (path === "/two-factor/enable" && actor) {
+        await recordAuditLog({
+          action: "security.2fa_enabled",
+          category: "security",
+          severity: "info",
+          actorId: actor.id,
+          actorEmail: actor.email,
+          actorName: actor.name,
+          targetType: "account",
+          targetId: actor.id,
+          targetLabel: actor.email,
+          ipAddress,
+          userAgent,
+          metadata: { method: "totp", status: "setup_initiated", ...impersonationMeta },
+        });
+        return;
+      }
+
+      if (path === "/two-factor/disable" && actor) {
+        await recordAuditLog({
+          action: "security.2fa_disabled",
+          category: "security",
+          severity: "warning",
+          actorId: actor.id,
+          actorEmail: actor.email,
+          actorName: actor.name,
+          targetType: "account",
+          targetId: actor.id,
+          targetLabel: actor.email,
+          ipAddress,
+          userAgent,
+          metadata: { ...impersonationMeta },
+        });
+        return;
+      }
+
+      if (path === "/two-factor/generate-backup-codes" && actor) {
+        await recordAuditLog({
+          action: "security.backup_codes_regenerated",
+          category: "security",
+          severity: "warning",
+          actorId: actor.id,
+          actorEmail: actor.email,
+          actorName: actor.name,
+          targetType: "account",
+          targetId: actor.id,
+          targetLabel: actor.email,
+          ipAddress,
+          userAgent,
+          metadata: { ...impersonationMeta },
+        });
+        return;
+      }
+
+      if (path === "/change-password" && actor) {
+        await recordAuditLog({
+          action: "security.password_changed",
+          category: "security",
+          severity: "warning",
+          actorId: actor.id,
+          actorEmail: actor.email,
+          actorName: actor.name,
+          targetType: "account",
+          targetId: actor.id,
+          targetLabel: actor.email,
+          ipAddress,
+          userAgent,
+          metadata: {
+            revokeOtherSessions: Boolean(body.revokeOtherSessions),
+            ...impersonationMeta,
+          },
+        });
+        return;
+      }
+
+      if (path === "/revoke-session" && actor) {
+        await recordAuditLog({
+          action: "session.revoked",
+          category: "session",
+          severity: "warning",
+          actorId: actor.id,
+          actorEmail: actor.email,
+          actorName: actor.name,
+          targetType: "session",
+          targetId: null,
+          targetLabel: actor.email,
+          ipAddress,
+          userAgent,
+          metadata: { scope: "single_session", ...impersonationMeta },
+        });
+        return;
+      }
+
+      if (path === "/revoke-other-sessions" && actor) {
+        await recordAuditLog({
+          action: "session.revoked_others",
+          category: "session",
+          severity: "warning",
+          actorId: actor.id,
+          actorEmail: actor.email,
+          actorName: actor.name,
+          targetType: "session",
+          targetId: actor.id,
+          targetLabel: actor.email,
+          ipAddress,
+          userAgent,
+          metadata: { ...impersonationMeta },
+        });
+        return;
+      }
+
+      if (path === "/admin/set-role" && actor) {
+        const targetUserId = getString(body, "userId") ?? null;
+        const newRole = getString(body, "role") ?? "viewer";
+        await recordAuditLog({
+          action: "user.role_updated",
+          category: "users",
+          severity: "warning",
+          actorId: actor.id,
+          actorEmail: actor.email,
+          actorName: actor.name,
+          targetType: "user",
+          targetId: targetUserId,
+          targetLabel: targetUserId,
+          ipAddress,
+          userAgent,
+          metadata: { role: newRole, ...impersonationMeta },
+        });
+        return;
+      }
+
+      if (path === "/admin/ban-user" && actor) {
+        const targetUserId = getString(body, "userId") ?? null;
+        await recordAuditLog({
+          action: "user.banned",
+          category: "users",
+          severity: "critical",
+          actorId: actor.id,
+          actorEmail: actor.email,
+          actorName: actor.name,
+          targetType: "user",
+          targetId: targetUserId,
+          targetLabel: targetUserId,
+          ipAddress,
+          userAgent,
+          metadata: {
+            banReason: getString(body, "banReason") ?? "Policy violation",
+            ...impersonationMeta,
+          },
+        });
+        return;
+      }
+
+      if (path === "/admin/unban-user" && actor) {
+        const targetUserId = getString(body, "userId") ?? null;
+        await recordAuditLog({
+          action: "user.unbanned",
+          category: "users",
+          severity: "info",
+          actorId: actor.id,
+          actorEmail: actor.email,
+          actorName: actor.name,
+          targetType: "user",
+          targetId: targetUserId,
+          targetLabel: targetUserId,
+          ipAddress,
+          userAgent,
+          metadata: { ...impersonationMeta },
+        });
+        return;
+      }
+
+      if (path === "/admin/create-user" && actor) {
+        const createdEmail = getString(body, "email") ?? "new-user";
+        await recordAuditLog({
+          action: "user.created",
+          category: "users",
+          severity: "info",
+          actorId: actor.id,
+          actorEmail: actor.email,
+          actorName: actor.name,
+          targetType: "user",
+          targetLabel: createdEmail,
+          ipAddress,
+          userAgent,
+          metadata: { role: getString(body, "role") ?? "viewer", ...impersonationMeta },
+        });
+        return;
+      }
+
+      if (path === "/admin/impersonate-user") {
+        const adminActor = ctx.context.session?.user ?? actor;
+        const returnedUser = asRecord(asRecord(returned).user);
+        const targetId = getString(body, "userId") ?? getString(returnedUser, "id") ?? null;
+        const targetEmail = getString(returnedUser, "email") ?? targetId;
+        if (adminActor) {
+          await recordAuditLog({
+            action: "user.impersonated",
+            category: "users",
+            severity: "critical",
+            actorId: adminActor.id,
+            actorEmail: adminActor.email,
+            actorName: adminActor.name,
+            targetType: "user",
+            targetId,
+            targetLabel: targetEmail,
+            ipAddress,
+            userAgent,
+            metadata: {
+              impersonatedUserId: targetId,
+              impersonatedEmail: targetEmail,
+            },
+          });
+        }
+        return;
+      }
+
+      if (path === "/admin/stop-impersonating") {
+        const returnedUser = asRecord(asRecord(returned).user);
+        const previousUser = ctx.context.session?.user;
+        const restoredAdmin = ctx.context.newSession?.user;
+        const actorId = restoredAdmin?.id ?? getString(returnedUser, "id") ?? null;
+        const actorEmail =
+          restoredAdmin?.email ??
+          getString(returnedUser, "email") ??
+          previousUser?.email ??
+          "admin";
+        const actorName =
+          restoredAdmin?.name ?? getString(returnedUser, "name") ?? previousUser?.name ?? "Admin";
+
+        await recordAuditLog({
+          action: "user.impersonation_stopped",
+          category: "users",
+          severity: "warning",
+          actorId,
+          actorEmail,
+          actorName,
+          targetType: "user",
+          targetId: previousUser?.id ?? null,
+          targetLabel: previousUser?.email ?? null,
+          ipAddress,
+          userAgent,
+          metadata: {
+            previousImpersonatedUserId: previousUser?.id ?? null,
+            previousImpersonatedEmail: previousUser?.email ?? null,
+          },
+        });
+      }
+    }),
+  },
+  plugins: [
+    twoFactor({
+      issuer: "shadcn-better-admin",
+      totpOptions: {
+        digits: 6,
+        period: 30,
+      },
+      backupCodeOptions: {
+        amount: 8,
+        length: 10,
+      },
+    }),
+    admin({
+      ac,
+      roles,
+      defaultRole: "viewer",
+      adminRoles: ["admin"],
+      allowImpersonatingAdmins: false,
+    }),
+    nextCookies(),
+  ],
+});
+
+export type AuthSession = typeof auth.$Infer.Session;
+
+export async function getServerSession(): Promise<AuthSession | null> {
+  return auth.api.getSession({
+    headers: await headers(),
+  });
+}

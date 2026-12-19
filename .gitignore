@@ -1,0 +1,36 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.*
+
+# Next.js
+.next/
+out/
+build/
+next-env.d.ts
+tsconfig.tsbuildinfo
+
+# Local SQLite database
+data/*.db
+data/*.db-journal
+data/*.db-shm
+data/*.db-wal
+
+# Environment files
+.env
+.env.local
+.env.*.local
+
+# Testing & coverage
+coverage/
+playwright-report/
+test-results/
+
+# Logs & OS
+*.log
+.DS_Store
+Thumbs.db
+
+# Local AI agent state
+.claude/settings.local.json
+.claude/projects/
