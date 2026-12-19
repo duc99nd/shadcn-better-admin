@@ -1,7 +1,7 @@
 import { hashPassword } from "better-auth/crypto";
 import { eq } from "drizzle-orm";
 import { db } from "./index";
-import { account, auditLog, session, user, userPreference } from "./schema";
+import { account, auditLog, project, session, user, userPreference } from "./schema";
 import { DEMO_ADMIN } from "../lib/demo";
 import type { AppRole } from "../lib/permissions";
 import { assertSeedAllowed } from "../lib/seed-guard";
@@ -695,6 +695,280 @@ const SAMPLE_AUDIT_EVENTS: SeedAuditSpec[] = [
   },
 ];
 
+interface SeedProjectSpec {
+  name: string;
+  description: string | null;
+  status: "active" | "paused" | "archived";
+  /** Index into SAMPLE_USERS, -1 = Demo Admin, null = unassigned. */
+  ownerIdx: number | null;
+  createdDaysAgo: number;
+  updatedDaysAgo: number;
+}
+
+// Deterministic demo projects (ids are `seed-project-NN` by array position).
+const SAMPLE_PROJECTS: SeedProjectSpec[] = [
+  {
+    name: "Atlas Billing Migration",
+    description:
+      "Move invoicing from the legacy monolith to the new billing service with zero downtime.",
+    status: "active",
+    ownerIdx: 0,
+    createdDaysAgo: 27,
+    updatedDaysAgo: 1,
+  },
+  {
+    name: "Customer Portal Redesign",
+    description:
+      "Refresh the self-service portal with the new design system and accessibility fixes.",
+    status: "active",
+    ownerIdx: 3,
+    createdDaysAgo: 26,
+    updatedDaysAgo: 2,
+  },
+  {
+    name: "SSO Rollout",
+    description: "Roll out SAML and OIDC single sign-on to enterprise tenants.",
+    status: "active",
+    ownerIdx: 1,
+    createdDaysAgo: 25,
+    updatedDaysAgo: 3,
+  },
+  {
+    name: "Data Warehouse v2",
+    description: "Consolidate analytics sources into a single columnar warehouse.",
+    status: "active",
+    ownerIdx: 2,
+    createdDaysAgo: 24,
+    updatedDaysAgo: 4,
+  },
+  {
+    name: "Mobile App Beta",
+    description: "Ship the iOS and Android beta to the early-access cohort.",
+    status: "active",
+    ownerIdx: 4,
+    createdDaysAgo: 23,
+    updatedDaysAgo: 1,
+  },
+  {
+    name: "Audit Retention Policy",
+    description: "Define and enforce retention windows for audit and session records.",
+    status: "active",
+    ownerIdx: -1,
+    createdDaysAgo: 22,
+    updatedDaysAgo: 5,
+  },
+  {
+    name: "Partner API Gateway",
+    description: "Rate-limited public API with per-partner keys and usage dashboards.",
+    status: "active",
+    ownerIdx: 6,
+    createdDaysAgo: 21,
+    updatedDaysAgo: 2,
+  },
+  {
+    name: "Onboarding Checklist Revamp",
+    description: "Guided first-run checklist to improve week-one activation.",
+    status: "active",
+    ownerIdx: 7,
+    createdDaysAgo: 20,
+    updatedDaysAgo: 6,
+  },
+  {
+    name: "Observability Stack",
+    description: "Unified tracing, metrics, and alerting across all services.",
+    status: "active",
+    ownerIdx: 5,
+    createdDaysAgo: 19,
+    updatedDaysAgo: 3,
+  },
+  {
+    name: "Localization Pipeline",
+    description: "Automate string extraction and translation sync for 8 locales.",
+    status: "active",
+    ownerIdx: 9,
+    createdDaysAgo: 18,
+    updatedDaysAgo: 7,
+  },
+  {
+    name: "Search Relevance Tuning",
+    description: null,
+    status: "active",
+    ownerIdx: 10,
+    createdDaysAgo: 17,
+    updatedDaysAgo: 4,
+  },
+  {
+    name: "Zero-Trust Network Pilot",
+    description: "Evaluate identity-aware proxies for internal tools.",
+    status: "active",
+    ownerIdx: 2,
+    createdDaysAgo: 16,
+    updatedDaysAgo: 8,
+  },
+  {
+    name: "Legacy CRM Sunset",
+    description: "Wind down the old CRM once the data export is validated.",
+    status: "paused",
+    ownerIdx: 3,
+    createdDaysAgo: 15,
+    updatedDaysAgo: 9,
+  },
+  {
+    name: "Edge Caching Experiment",
+    description: "Waiting on vendor pricing before expanding beyond the pilot region.",
+    status: "paused",
+    ownerIdx: 8,
+    createdDaysAgo: 14,
+    updatedDaysAgo: 10,
+  },
+  {
+    name: "Usage-Based Pricing",
+    description: "Paused pending the finance review of the metering model.",
+    status: "paused",
+    ownerIdx: 0,
+    createdDaysAgo: 13,
+    updatedDaysAgo: 11,
+  },
+  {
+    name: "Chatbot Support Assistant",
+    description: "Deflect tier-1 tickets; blocked on the privacy assessment.",
+    status: "paused",
+    ownerIdx: 12,
+    createdDaysAgo: 12,
+    updatedDaysAgo: 5,
+  },
+  {
+    name: "Internal Wiki Migration",
+    description: null,
+    status: "paused",
+    ownerIdx: null,
+    createdDaysAgo: 11,
+    updatedDaysAgo: 12,
+  },
+  {
+    name: "Dark Mode Audit",
+    description: "Contrast and token audit across every dashboard surface.",
+    status: "paused",
+    ownerIdx: 5,
+    createdDaysAgo: 10,
+    updatedDaysAgo: 6,
+  },
+  {
+    name: "Q3 Compliance Review",
+    description: "SOC 2 evidence collection and control mapping. Completed.",
+    status: "archived",
+    ownerIdx: 1,
+    createdDaysAgo: 29,
+    updatedDaysAgo: 14,
+  },
+  {
+    name: "Website Rebrand",
+    description: "Marketing site refresh shipped in the previous quarter.",
+    status: "archived",
+    ownerIdx: 4,
+    createdDaysAgo: 28,
+    updatedDaysAgo: 15,
+  },
+  {
+    name: "Payments Provider Evaluation",
+    description: "Vendor bake-off concluded; Stripe selected.",
+    status: "archived",
+    ownerIdx: 6,
+    createdDaysAgo: 27,
+    updatedDaysAgo: 16,
+  },
+  {
+    name: "Hackathon Prototypes",
+    description: "Collected demos from the autumn hackathon.",
+    status: "archived",
+    ownerIdx: null,
+    createdDaysAgo: 26,
+    updatedDaysAgo: 18,
+  },
+  {
+    name: "Email Deliverability Audit",
+    description: "SPF, DKIM, and DMARC alignment across sending domains.",
+    status: "archived",
+    ownerIdx: 2,
+    createdDaysAgo: 25,
+    updatedDaysAgo: 20,
+  },
+  {
+    name: "Disaster Recovery Drill",
+    description: "Annual failover exercise with runbook updates.",
+    status: "active",
+    ownerIdx: 5,
+    createdDaysAgo: 9,
+    updatedDaysAgo: 0,
+  },
+];
+
+interface SeedProjectAuditSpec {
+  action: "project.created" | "project.updated" | "project.deleted";
+  severity: "info" | "warning";
+  actorIdx: number; // -1 = Demo Admin
+  /** Index into SAMPLE_PROJECTS, or null for a project that no longer exists (deleted). */
+  projectIdx: number | null;
+  hoursAgo: number;
+  metadata: Record<string, unknown>;
+}
+
+const SAMPLE_PROJECT_AUDIT_EVENTS: SeedProjectAuditSpec[] = [
+  {
+    action: "project.created",
+    severity: "info",
+    actorIdx: 0,
+    projectIdx: 0,
+    hoursAgo: 640,
+    metadata: { name: "Atlas Billing Migration", status: "active" },
+  },
+  {
+    action: "project.created",
+    severity: "info",
+    actorIdx: 3,
+    projectIdx: 1,
+    hoursAgo: 620,
+    metadata: { name: "Customer Portal Redesign", status: "active" },
+  },
+  {
+    action: "project.updated",
+    severity: "info",
+    actorIdx: 3,
+    projectIdx: 12,
+    hoursAgo: 200,
+    metadata: { changes: { status: { before: "active", after: "paused" } } },
+  },
+  {
+    action: "project.updated",
+    severity: "info",
+    actorIdx: -1,
+    projectIdx: 13,
+    hoursAgo: 120,
+    metadata: {
+      changes: {
+        status: { before: "active", after: "paused" },
+        ownerId: { before: "seed-user-03", after: "seed-user-09" },
+      },
+    },
+  },
+  {
+    action: "project.updated",
+    severity: "info",
+    actorIdx: 1,
+    projectIdx: 18,
+    hoursAgo: 90,
+    metadata: { changes: { status: { before: "active", after: "archived" } } },
+  },
+  {
+    action: "project.deleted",
+    severity: "warning",
+    actorIdx: -1,
+    projectIdx: 21,
+    hoursAgo: 30,
+    metadata: { name: "Hackathon Prototypes (duplicate)", status: "archived", ownerId: null },
+  },
+];
+
 async function seed() {
   assertSeedAllowed();
   const now = Date.now();
@@ -817,6 +1091,34 @@ async function seed() {
     insertedUsers += 1;
   }
 
+  // Seed 2 realistic active sessions for a sample editor (`seed-user-04`, 2FA enabled)
+  // so `/dashboard/users/seed-user-04` immediately showcases active session revocation and 2FA controls.
+  await db
+    .insert(session)
+    .values([
+      {
+        id: "seed-session-daniel-chrome",
+        userId: "seed-user-04",
+        token: "seed-demo-session-token-daniel-chrome",
+        ipAddress: "198.51.100.89",
+        userAgent: USER_AGENTS[0]!,
+        createdAt: new Date(now - 8 * hourMs),
+        updatedAt: new Date(now - 1 * hourMs),
+        expiresAt: new Date(now + 6 * dayMs),
+      },
+      {
+        id: "seed-session-daniel-firefox",
+        userId: "seed-user-04",
+        token: "seed-demo-session-token-daniel-firefox",
+        ipAddress: "192.0.2.63",
+        userAgent: USER_AGENTS[2]!,
+        createdAt: new Date(now - 26 * hourMs),
+        updatedAt: new Date(now - 5 * hourMs),
+        expiresAt: new Date(now + 5 * dayMs),
+      },
+    ])
+    .onConflictDoNothing();
+
   // 3. Seed 45 realistic audit log events (idempotent via deterministic IDs)
   for (let i = 0; i < SAMPLE_AUDIT_EVENTS.length; i += 1) {
     const ev = SAMPLE_AUDIT_EVENTS[i]!;
@@ -847,8 +1149,62 @@ async function seed() {
       .onConflictDoNothing();
   }
 
+  // 4. Seed demo projects + a few project.* audit events (idempotent via deterministic IDs)
+  const ownerIdFor = (idx: number | null): string | null =>
+    idx === null ? null : idx === -1 ? DEMO_ADMIN.id : (SAMPLE_USERS[idx]?.id ?? null);
+
+  for (let i = 0; i < SAMPLE_PROJECTS.length; i += 1) {
+    const spec = SAMPLE_PROJECTS[i]!;
+    await db
+      .insert(project)
+      .values({
+        id: `seed-project-${String(i + 1).padStart(2, "0")}`,
+        name: spec.name,
+        description: spec.description,
+        status: spec.status,
+        ownerId: ownerIdFor(spec.ownerIdx),
+        createdAt: new Date(now - spec.createdDaysAgo * dayMs),
+        updatedAt: new Date(now - spec.updatedDaysAgo * dayMs),
+      })
+      .onConflictDoNothing();
+  }
+
+  for (let i = 0; i < SAMPLE_PROJECT_AUDIT_EVENTS.length; i += 1) {
+    const ev = SAMPLE_PROJECT_AUDIT_EVENTS[i]!;
+    const actor =
+      ev.actorIdx === -1
+        ? { id: DEMO_ADMIN.id, name: DEMO_ADMIN.name, email: DEMO_ADMIN.email }
+        : SAMPLE_USERS[ev.actorIdx]!;
+    const target = ev.projectIdx === null ? undefined : SAMPLE_PROJECTS[ev.projectIdx];
+    const targetId =
+      ev.projectIdx === null
+        ? "seed-project-deleted"
+        : `seed-project-${String(ev.projectIdx + 1).padStart(2, "0")}`;
+    const targetLabel = target?.name ?? String(ev.metadata.name ?? "Deleted project");
+
+    await db
+      .insert(auditLog)
+      .values({
+        id: `seed-audit-project-${String(i + 1).padStart(2, "0")}`,
+        action: ev.action,
+        category: "projects",
+        severity: ev.severity,
+        actorId: actor.id,
+        actorEmail: actor.email,
+        actorName: actor.name,
+        targetType: "project",
+        targetId,
+        targetLabel,
+        ipAddress: RFC5737_IPS[i % RFC5737_IPS.length] ?? "203.0.113.14",
+        userAgent: USER_AGENTS[i % USER_AGENTS.length] ?? USER_AGENTS[0]!,
+        metadata: JSON.stringify(ev.metadata),
+        createdAt: new Date(now - ev.hoursAgo * hourMs),
+      })
+      .onConflictDoNothing();
+  }
+
   console.log(
-    `[seed] Complete. Demo Admin (${DEMO_ADMIN.email}), +${insertedUsers} new sample users, ${SAMPLE_AUDIT_EVENTS.length} audit events ensured.`
+    `[seed] Complete. Demo Admin (${DEMO_ADMIN.email}), +${insertedUsers} new sample users, ${SAMPLE_AUDIT_EVENTS.length + SAMPLE_PROJECT_AUDIT_EVENTS.length} audit events and ${SAMPLE_PROJECTS.length} projects ensured.`
   );
 }
 

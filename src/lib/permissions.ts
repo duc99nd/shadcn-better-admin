@@ -8,6 +8,7 @@ export const statement = {
   ...defaultStatements,
   auditLog: ["list", "inspect"],
   dashboard: ["view", "manage"],
+  project: ["create", "read", "update", "delete"],
 } as const;
 
 export const ac = createAccessControl(statement);
@@ -16,6 +17,7 @@ export const adminRole = ac.newRole({
   ...adminAc.statements,
   auditLog: ["list", "inspect"],
   dashboard: ["view", "manage"],
+  project: ["create", "read", "update", "delete"],
 });
 
 export const editorRole = ac.newRole({
@@ -23,6 +25,7 @@ export const editorRole = ac.newRole({
   session: ["list"],
   auditLog: ["list", "inspect"],
   dashboard: ["view", "manage"],
+  project: ["create", "read", "update"],
 });
 
 export const viewerRole = ac.newRole({
@@ -30,6 +33,7 @@ export const viewerRole = ac.newRole({
   session: [],
   auditLog: ["list"],
   dashboard: ["view"],
+  project: ["read"],
 });
 
 export const roles = {
@@ -60,6 +64,23 @@ export function canManageUsers(role: string | null | undefined): boolean {
 export function canInspectAuditLogs(role: string | null | undefined): boolean {
   const normalized = normalizeRole(role);
   return normalized === "admin" || normalized === "editor";
+}
+
+/** Admin and editor can create projects; viewers are read-only. */
+export function canCreateProjects(role: string | null | undefined): boolean {
+  const normalized = normalizeRole(role);
+  return normalized === "admin" || normalized === "editor";
+}
+
+/** Admin and editor can edit projects; viewers are read-only. */
+export function canEditProjects(role: string | null | undefined): boolean {
+  const normalized = normalizeRole(role);
+  return normalized === "admin" || normalized === "editor";
+}
+
+/** Deleting is irreversible, so it is admin-only. */
+export function canDeleteProjects(role: string | null | undefined): boolean {
+  return normalizeRole(role) === "admin";
 }
 
 export const ROLE_META: Record<

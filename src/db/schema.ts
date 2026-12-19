@@ -128,7 +128,27 @@ export const userPreference = sqliteTable("user_preference", {
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
 });
 
+export const project = sqliteTable(
+  "project",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    description: text("description"),
+    status: text("status", { enum: ["active", "paused", "archived"] })
+      .notNull()
+      .default("active"),
+    ownerId: text("owner_id").references(() => user.id, { onDelete: "set null" }),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    index("project_status_idx").on(table.status),
+    index("project_owner_id_idx").on(table.ownerId),
+  ]
+);
+
 export type UserRecord = typeof user.$inferSelect;
 export type SessionRecord = typeof session.$inferSelect;
 export type AuditLogRecord = typeof auditLog.$inferSelect;
 export type UserPreferenceRecord = typeof userPreference.$inferSelect;
+export type ProjectRecord = typeof project.$inferSelect;

@@ -1,5 +1,12 @@
 import type { LucideIcon } from "lucide-react";
-import { FileClock, LayoutDashboard, ShieldCheck, SlidersHorizontal, Users } from "lucide-react";
+import {
+  FileClock,
+  FolderKanban,
+  LayoutDashboard,
+  ShieldCheck,
+  SlidersHorizontal,
+  Users,
+} from "lucide-react";
 
 export interface NavItem {
   title: string;
@@ -24,6 +31,12 @@ export const NAV_GROUPS: NavGroup[] = [
         icon: LayoutDashboard,
         description: "KPIs, activity trends, and recent security events",
         exact: true,
+      },
+      {
+        title: "Projects",
+        href: "/dashboard/projects",
+        icon: FolderKanban,
+        description: "Track projects by status and owner with role-based editing",
       },
     ],
   },
@@ -73,6 +86,7 @@ export interface BreadcrumbItem {
 const ROUTE_BREADCRUMBS: Record<string, BreadcrumbItem[]> = {
   "/dashboard": [{ label: "Dashboard", href: "/dashboard" }, { label: "Overview" }],
   "/dashboard/users": [{ label: "Dashboard", href: "/dashboard" }, { label: "Users & RBAC" }],
+  "/dashboard/projects": [{ label: "Dashboard", href: "/dashboard" }, { label: "Projects" }],
   "/dashboard/audit-logs": [{ label: "Dashboard", href: "/dashboard" }, { label: "Audit Logs" }],
   "/dashboard/settings/security": [
     { label: "Dashboard", href: "/dashboard" },
@@ -90,6 +104,14 @@ export function getBreadcrumbs(pathname: string): BreadcrumbItem[] {
   const exact = ROUTE_BREADCRUMBS[pathname];
   if (exact) {
     return exact;
+  }
+
+  if (pathname.startsWith("/dashboard/users/")) {
+    return [
+      { label: "Dashboard", href: "/dashboard" },
+      { label: "Users & RBAC", href: "/dashboard/users" },
+      { label: "User Details" },
+    ];
   }
 
   const segments = pathname.split("/").filter(Boolean);
