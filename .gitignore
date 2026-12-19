@@ -34,3 +34,7 @@ Thumbs.db
 # Local AI agent state
 .claude/settings.local.json
 .claude/projects/
+
+# Local email capture / outbox
+data/outbox/
+data/*.jsonl

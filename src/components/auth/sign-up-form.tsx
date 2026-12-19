@@ -3,7 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AlertCircle, Loader2 } from "lucide-react";
+import { AlertCircle, CheckCircle2, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { authClient } from "@/lib/auth-client";
 import { Button } from "@/components/ui/button";
@@ -17,6 +17,10 @@ export function SignUpForm() {
   const [password, setPassword] = React.useState("");
   const [confirmPassword, setConfirmPassword] = React.useState("");
   const [isSubmitting, setIsSubmitting] = React.useState(false);
+  const [resendingVerification, setResendingVerification] = React.useState(false);
+  const [pendingVerificationEmail, setPendingVerificationEmail] = React.useState<string | null>(
+    null
+  );
   const [errorMessage, setErrorMessage] = React.useState<string | null>(null);
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
@@ -50,6 +54,14 @@ export function SignUpForm() {
         return;
       }
 
+      const data = result.data as { token?: string | null } | null;
+      if (!data?.token) {
+        setPendingVerificationEmail(email.trim());
+        setIsSubmitting(false);
+        toast.success("Account created. Please check your inbox to verify your email.");
+        return;
+      }
+
       toast.success("Account created. Welcome aboard.");
       router.push("/dashboard");
       router.refresh();
@@ -57,6 +69,62 @@ export function SignUpForm() {
       setErrorMessage("Unable to register right now. Please try again.");
       setIsSubmitting(false);
     }
+  }
+
+  async function handleResendVerification() {
+    if (!pendingVerificationEmail) return;
+    setResendingVerification(true);
+    try {
+      const result = await authClient.sendVerificationEmail({
+        email: pendingVerificationEmail,
+        callbackURL: "/dashboard",
+      });
+      if (result.error) {
+        toast.error(result.error.message ?? "Failed to resend verification email.");
+      } else {
+        toast.success("Verification email resent.");
+      }
+    } catch {
+      toast.error("Unable to resend verification email right now.");
+    } finally {
+      setResendingVerification(false);
+    }
+  }
+
+  if (pendingVerificationEmail) {
+    return (
+      <div className="space-y-4">
+        <div
+          role="status"
+          className="flex items-start gap-2.5 rounded-md border border-[var(--status-success-border)] bg-[var(--status-success-bg)] px-3 py-3 text-[13px] text-[var(--status-success-fg)]"
+        >
+          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+          <div className="space-y-1">
+            <p className="font-medium">Check your email to verify your account</p>
+            <p className="opacity-90">
+              We sent a verification link to{" "}
+              <span className="font-mono text-xs">{pendingVerificationEmail}</span>. Verify your
+              email address before signing in.
+            </p>
+          </div>
+        </div>
+        <div className="flex flex-col gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            className="w-full"
+            disabled={resendingVerification}
+            onClick={() => void handleResendVerification()}
+          >
+            {resendingVerification && <Loader2 className="h-4 w-4 animate-spin" />}
+            Resend verification email
+          </Button>
+          <Button asChild className="w-full">
+            <Link href="/sign-in">Continue to sign in</Link>
+          </Button>
+        </div>
+      </div>
+    );
   }
 
   return (

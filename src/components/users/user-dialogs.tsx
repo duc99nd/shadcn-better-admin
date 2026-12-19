@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { AlertTriangle, KeyRound, Loader2 } from "lucide-react";
+import { AlertTriangle, Loader2, Mail } from "lucide-react";
 import { toast } from "sonner";
 import { APP_ROLES, ROLE_META, type AppRole } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
@@ -38,13 +38,6 @@ export interface UserRow {
   createdAt: string;
 }
 
-function generateStrongPassword(): string {
-  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%";
-  const bytes = new Uint8Array(14);
-  crypto.getRandomValues(bytes);
-  return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join("");
-}
-
 interface CreateUserDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -54,7 +47,6 @@ interface CreateUserDialogProps {
 export function CreateUserDialog({ open, onOpenChange, onSuccess }: CreateUserDialogProps) {
   const [name, setName] = React.useState("");
   const [email, setEmail] = React.useState("");
-  const [password, setPassword] = React.useState("");
   const [role, setRole] = React.useState<AppRole>("viewer");
   const [submitting, setSubmitting] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
@@ -63,7 +55,6 @@ export function CreateUserDialog({ open, onOpenChange, onSuccess }: CreateUserDi
     if (!nextOpen) {
       setName("");
       setEmail("");
-      setPassword("");
       setRole("viewer");
       setError(null);
     }
@@ -79,21 +70,21 @@ export function CreateUserDialog({ open, onOpenChange, onSuccess }: CreateUserDi
       const response = await fetch("/api/users", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, email, password, role }),
+        body: JSON.stringify({ name, email, role }),
       });
       const data = (await response.json()) as { error?: string };
 
       if (!response.ok) {
-        setError(data.error ?? "Failed to create user.");
+        setError(data.error ?? "Failed to invite user.");
         setSubmitting(false);
         return;
       }
 
-      toast.success(`Created account for ${email}.`);
+      toast.success(`Invitation sent to ${email}.`);
       onOpenChange(false);
       onSuccess();
     } catch {
-      setError("Network error while creating user.");
+      setError("Network error while sending invitation.");
     } finally {
       setSubmitting(false);
     }
@@ -103,9 +94,10 @@ export function CreateUserDialog({ open, onOpenChange, onSuccess }: CreateUserDi
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Create user</DialogTitle>
+          <DialogTitle>Invite user</DialogTitle>
           <DialogDescription>
-            Provision a new account with credential login and an initial RBAC role.
+            Create the account and email a single-use password setup link (expires in 24 hours).
+            Administrators never handle user passwords.
           </DialogDescription>
         </DialogHeader>
 
@@ -145,30 +137,6 @@ export function CreateUserDialog({ open, onOpenChange, onSuccess }: CreateUserDi
           </div>
 
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
-              <Label htmlFor="create-user-password">Temporary password</Label>
-              <button
-                type="button"
-                onClick={() => setPassword(generateStrongPassword())}
-                className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-              >
-                <KeyRound className="h-3 w-3" />
-                Generate
-              </button>
-            </div>
-            <Input
-              id="create-user-password"
-              type="text"
-              placeholder="Minimum 8 characters"
-              className="font-mono text-xs"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              disabled={submitting}
-              required
-            />
-          </div>
-
-          <div className="space-y-1.5">
             <Label htmlFor="create-user-role">Role</Label>
             <Select value={role} onValueChange={(val) => setRole(val as AppRole)}>
               <SelectTrigger id="create-user-role">
@@ -184,6 +152,14 @@ export function CreateUserDialog({ open, onOpenChange, onSuccess }: CreateUserDi
             </Select>
           </div>
 
+          <div className="flex items-start gap-2 rounded-md border border-border bg-surface-subtle p-3 text-xs text-muted-foreground">
+            <Mail className="mt-0.5 h-4 w-4 shrink-0 text-signal" />
+            <span>
+              A one-time setup link will be dispatched via the configured{" "}
+              <code className="font-mono text-foreground">EMAIL_PROVIDER</code>.
+            </span>
+          </div>
+
           <DialogFooter>
             <Button
               type="button"
@@ -195,7 +171,7 @@ export function CreateUserDialog({ open, onOpenChange, onSuccess }: CreateUserDi
             </Button>
             <Button type="submit" disabled={submitting}>
               {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
-              Create account
+              Send invitation
             </Button>
           </DialogFooter>
         </form>

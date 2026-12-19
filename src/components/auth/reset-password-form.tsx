@@ -12,9 +12,10 @@ import { Label } from "@/components/ui/label";
 
 interface ResetPasswordFormProps {
   token?: string;
+  isInvite?: boolean;
 }
 
-export function ResetPasswordForm({ token }: ResetPasswordFormProps) {
+export function ResetPasswordForm({ token, isInvite = false }: ResetPasswordFormProps) {
   const router = useRouter();
   const [newPassword, setNewPassword] = React.useState("");
   const [confirmPassword, setConfirmPassword] = React.useState("");
@@ -53,7 +54,11 @@ export function ResetPasswordForm({ token }: ResetPasswordFormProps) {
         return;
       }
 
-      toast.success("Password updated. You can now sign in.");
+      toast.success(
+        isInvite
+          ? "Account activated. You can now sign in with your new password."
+          : "Password updated. You can now sign in."
+      );
       router.push("/sign-in");
     } catch {
       setErrorMessage("Unable to reset password right now.");
@@ -104,7 +109,13 @@ export function ResetPasswordForm({ token }: ResetPasswordFormProps) {
 
         <Button type="submit" className="w-full" disabled={isSubmitting || !token}>
           {isSubmitting && <Loader2 className="h-4 w-4 animate-spin" />}
-          {isSubmitting ? "Updating password..." : "Update password"}
+          {isSubmitting
+            ? isInvite
+              ? "Activating account..."
+              : "Updating password..."
+            : isInvite
+              ? "Set password & activate"
+              : "Update password"}
         </Button>
       </form>
 

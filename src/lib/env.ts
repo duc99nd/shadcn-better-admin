@@ -1,5 +1,7 @@
 const DEV_FALLBACK_SECRET = "local-dev-only-better-auth-secret-please-run-setup-32";
 
+export type EmailProviderType = "console" | "smtp" | "resend";
+
 export function isDemoMode(env: NodeJS.ProcessEnv = process.env): boolean {
   const raw = env.DEMO_MODE?.trim().toLowerCase();
   if (env.NODE_ENV === "production") {
@@ -15,8 +17,33 @@ export function isTrustedProxy(env: NodeJS.ProcessEnv = process.env): boolean {
   return env.TRUST_PROXY?.trim().toLowerCase() === "true";
 }
 
-export function getDatabaseUrl(): string {
-  return process.env.DATABASE_URL ?? "file:./data/app.db";
+export function isEmailVerificationRequired(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.REQUIRE_EMAIL_VERIFICATION?.trim().toLowerCase() === "true";
+}
+
+export function getEmailProvider(env: NodeJS.ProcessEnv = process.env): EmailProviderType {
+  const raw = env.EMAIL_PROVIDER?.trim().toLowerCase();
+  if (raw === "smtp" || raw === "resend" || raw === "console") {
+    return raw;
+  }
+  return "console";
+}
+
+export function getEmailFrom(env: NodeJS.ProcessEnv = process.env): string {
+  return env.EMAIL_FROM?.trim() || "shadcn-better-admin <no-reply@shadcn-better-admin.dev>";
+}
+
+export function getEmailCaptureFile(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  // Never allow file-based email capture in non-demo production environments
+  if (env.NODE_ENV === "production" && !isDemoMode(env)) {
+    return undefined;
+  }
+  const value = env.EMAIL_CAPTURE_FILE?.trim();
+  return value || undefined;
+}
+
+export function getDatabaseUrl(env: NodeJS.ProcessEnv = process.env): string {
+  return env.DATABASE_URL?.trim() || "file:./data/app.db";
 }
 
 export function getAuthSecret(): string {

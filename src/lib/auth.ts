@@ -14,7 +14,15 @@ import { headers } from "next/headers";
 import { db, schema } from "@/db";
 import { assertAdminsRemain, LastAdminError } from "@/lib/admin-invariants";
 import { extractRequestContext, recordAuditLog } from "@/lib/audit";
-import { getAuthBaseUrl, getAuthSecret, isTrustedProxy } from "@/lib/env";
+import { sendEmail } from "@/lib/email";
+import { renderEmailVerificationEmail, renderPasswordResetEmail } from "@/lib/email-templates";
+import {
+  getAuthBaseUrl,
+  getAuthSecret,
+  getEmailProvider,
+  isEmailVerificationRequired,
+  isTrustedProxy,
+} from "@/lib/env";
 import { ac, roles } from "@/lib/permissions";
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -107,14 +115,11 @@ export const auth = betterAuth({
   }),
   emailAndPassword: {
     enabled: true,
+    requireEmailVerification: isEmailVerificationRequired(),
+    revokeSessionsOnPasswordReset: true,
     minPasswordLength: 8,
     maxPasswordLength: 128,
     async sendResetPassword({ user, url }) {
-      if (process.env.NODE_ENV !== "production") {
-        console.info(
-          `[auth:reset-password] Local dev password reset URL for ${user.email}: ${url}`
-        );
-      }
       await recordAuditLog({
         action: "auth.password_reset_requested",
         category: "auth",
@@ -126,8 +131,53 @@ export const auth = betterAuth({
         targetId: user.id,
         targetLabel: user.email,
         metadata: {
-          channel: process.env.NODE_ENV !== "production" ? "dev-console" : "email-provider",
+          channel: getEmailProvider(),
         },
+      });
+      const content = renderPasswordResetEmail({ name: user.name, resetUrl: url });
+      await sendEmail({ to: user.email, ...content, actionUrl: url, tag: "password-reset" });
+    },
+    // A completed reset proves the user controls the mailbox (also covers invited users).
+    async onPasswordReset({ user }) {
+      if (!user.emailVerified) {
+        await db
+          .update(schema.user)
+          .set({ emailVerified: true, updatedAt: new Date() })
+          .where(eq(schema.user.id, user.id));
+      }
+    },
+  },
+  emailVerification: {
+    sendOnSignUp: true,
+    autoSignInAfterVerification: true,
+    async sendVerificationEmail({ user, url }) {
+      await recordAuditLog({
+        action: "auth.email_verification_sent",
+        category: "auth",
+        severity: "info",
+        actorId: user.id,
+        actorEmail: user.email,
+        actorName: user.name,
+        targetType: "user",
+        targetId: user.id,
+        targetLabel: user.email,
+        metadata: { channel: getEmailProvider() },
+      });
+      const content = renderEmailVerificationEmail({ name: user.name, verifyUrl: url });
+      await sendEmail({ to: user.email, ...content, actionUrl: url, tag: "email-verification" });
+    },
+    async afterEmailVerification(user) {
+      await recordAuditLog({
+        action: "auth.email_verified",
+        category: "auth",
+        severity: "info",
+        actorId: user.id,
+        actorEmail: user.email,
+        actorName: user.name,
+        targetType: "user",
+        targetId: user.id,
+        targetLabel: user.email,
+        metadata: {},
       });
     },
   },

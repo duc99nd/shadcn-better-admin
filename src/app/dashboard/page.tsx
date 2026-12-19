@@ -85,7 +85,7 @@ export default async function DashboardOverviewPage() {
               <Button asChild size="sm">
                 <Link href="/dashboard/users?action=create">
                   <UserPlus className="h-3.5 w-3.5" />
-                  New user
+                  Invite user
                 </Link>
               </Button>
             )}

@@ -89,11 +89,11 @@ export function CommandPalette({
         <CommandGroup heading="Quick Actions">
           {isAdmin && (
             <CommandItem
-              value="Create new user invite add member"
+              value="Invite new user create add member"
               onSelect={() => runAndClose(() => router.push("/dashboard/users?action=create"))}
             >
               <UserPlus className="h-4 w-4 text-muted-foreground" />
-              <span>Create new user</span>
+              <span>Invite new user</span>
               <CommandShortcut>Admin</CommandShortcut>
             </CommandItem>
           )}

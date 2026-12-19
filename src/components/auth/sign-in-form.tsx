@@ -39,12 +39,15 @@ export function SignInForm({
   const [showPassword, setShowPassword] = React.useState(false);
   const [isSubmitting, setIsSubmitting] = React.useState(false);
   const [oauthLoading, setOauthLoading] = React.useState<"github" | "google" | null>(null);
+  const [resendingVerification, setResendingVerification] = React.useState(false);
+  const [needsVerification, setNeedsVerification] = React.useState(false);
   const [errorMessage, setErrorMessage] = React.useState<string | null>(
     initialError === "banned" ? "This account has been suspended by an administrator." : null
   );
 
   async function submitCredentials(targetEmail: string, targetPassword: string) {
     setErrorMessage(null);
+    setNeedsVerification(false);
     setIsSubmitting(true);
 
     try {
@@ -54,6 +57,13 @@ export function SignInForm({
       });
 
       if (result.error) {
+        const errCode = (result.error as { code?: string }).code;
+        if (
+          errCode === "EMAIL_NOT_VERIFIED" ||
+          result.error.message?.toLowerCase().includes("verify")
+        ) {
+          setNeedsVerification(true);
+        }
         setErrorMessage(result.error.message ?? "Invalid email or password.");
         setIsSubmitting(false);
         return;
@@ -120,6 +130,26 @@ export function SignInForm({
     }
   }
 
+  async function handleResendVerification() {
+    if (!email.trim()) return;
+    setResendingVerification(true);
+    try {
+      const result = await authClient.sendVerificationEmail({
+        email: email.trim(),
+        callbackURL: safeRedirect,
+      });
+      if (result.error) {
+        toast.error(result.error.message ?? "Failed to resend verification email.");
+      } else {
+        toast.success("Verification email sent. Check your inbox.");
+      }
+    } catch {
+      toast.error("Unable to resend verification email right now.");
+    } finally {
+      setResendingVerification(false);
+    }
+  }
+
   const hasOAuth = oauthProviders.github || oauthProviders.google;
 
   return (
@@ -164,10 +194,25 @@ export function SignInForm({
       {errorMessage && (
         <div
           role="alert"
-          className="flex items-start gap-2 rounded-md border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-3 py-2.5 text-[13px] text-[var(--status-danger-fg)]"
+          className="space-y-2 rounded-md border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-3 py-2.5 text-[13px] text-[var(--status-danger-fg)]"
         >
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>{errorMessage}</span>
+          <div className="flex items-start gap-2">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>{errorMessage}</span>
+          </div>
+          {needsVerification && email.trim() && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-7 bg-background text-xs text-foreground"
+              disabled={resendingVerification}
+              onClick={() => void handleResendVerification()}
+            >
+              {resendingVerification && <Loader2 className="h-3 w-3 animate-spin" />}
+              Resend verification email
+            </Button>
+          )}
         </div>
       )}
 

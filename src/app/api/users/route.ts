@@ -1,12 +1,14 @@
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
-import { hashPassword } from "better-auth/crypto";
 import { and, asc, count, desc, eq, or, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { account, user } from "@/db/schema";
+import { user, verification } from "@/db/schema";
 import { requireActiveSession, requireAdminSession, verifySameOrigin } from "@/lib/auth-guard";
-import { APP_ROLES, normalizeRole } from "@/lib/permissions";
+import { sendEmail } from "@/lib/email";
+import { renderUserInviteEmail } from "@/lib/email-templates";
+import { createPasswordResetToken, resolveAppOrigin } from "@/lib/password-tokens";
+import { APP_ROLES, normalizeRole, ROLE_META } from "@/lib/permissions";
 import { sqlLikeContains } from "@/lib/sql-utils";
 
 const querySchema = z.object({
@@ -23,12 +25,13 @@ const querySchema = z.object({
   pageSize: z.coerce.number().int().min(5).max(50).optional().default(10),
 });
 
-const createUserSchema = z.object({
+const inviteUserSchema = z.object({
   name: z.string().trim().min(2, "Name must be at least 2 characters").max(80),
   email: z.string().trim().email("Enter a valid email address").max(160),
-  password: z.string().min(8, "Password must be at least 8 characters").max(128),
   role: z.enum(APP_ROLES).default("viewer"),
 });
+
+const INVITE_TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
 
 export async function GET(request: Request) {
   const guard = await requireActiveSession();
@@ -175,7 +178,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Invalid JSON payload" }, { status: 400 });
   }
 
-  const parsed = createUserSchema.safeParse(body);
+  const parsed = inviteUserSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
       {
@@ -202,7 +205,7 @@ export async function POST(request: Request) {
 
   const userId = crypto.randomUUID();
   const now = new Date();
-  const passwordHash = await hashPassword(parsed.data.password);
+  let inviteToken = "";
 
   try {
     await db.transaction(async (tx) => {
@@ -210,7 +213,7 @@ export async function POST(request: Request) {
         id: userId,
         name: parsed.data.name,
         email: normalizedEmail,
-        emailVerified: true,
+        emailVerified: false,
         image: null,
         role: parsed.data.role,
         banned: false,
@@ -221,15 +224,8 @@ export async function POST(request: Request) {
         updatedAt: now,
       });
 
-      await tx.insert(account).values({
-        id: crypto.randomUUID(),
-        accountId: userId,
-        providerId: "credential",
-        userId,
-        password: passwordHash,
-        createdAt: now,
-        updatedAt: now,
-      });
+      const issued = await createPasswordResetToken(tx, userId, INVITE_TOKEN_TTL_MS);
+      inviteToken = issued.token;
     });
   } catch (error) {
     if (isUniqueEmailConstraintError(error)) {
@@ -241,8 +237,46 @@ export async function POST(request: Request) {
     throw error;
   }
 
+  const origin = resolveAppOrigin(request);
+  const setupUrl = `${origin}/reset-password?token=${encodeURIComponent(inviteToken)}&invited=1`;
+  const roleLabel = ROLE_META[parsed.data.role].label;
+  const emailTemplate = renderUserInviteEmail({
+    name: parsed.data.name,
+    inviterName: guard.session.user.name,
+    role: roleLabel,
+    setupUrl,
+  });
+
+  let emailResult;
+  try {
+    emailResult = await sendEmail({
+      to: normalizedEmail,
+      subject: emailTemplate.subject,
+      html: emailTemplate.html,
+      text: emailTemplate.text,
+      actionUrl: setupUrl,
+      tag: "user-invite",
+    });
+  } catch (error) {
+    // Roll back the unactivated account and invite token if delivery failed so the admin can retry cleanly.
+    await db
+      .transaction(async (tx) => {
+        await tx
+          .delete(verification)
+          .where(eq(verification.identifier, `reset-password:${inviteToken}`));
+        await tx.delete(user).where(eq(user.id, userId));
+      })
+      .catch(() => undefined);
+
+    const detail = error instanceof Error ? error.message : "Email delivery failed";
+    return NextResponse.json(
+      { error: `Failed to send invitation email: ${detail}` },
+      { status: 502 }
+    );
+  }
+
   await guard.recordAudit(request, {
-    action: "user.created",
+    action: "user.invited",
     category: "users",
     severity: "info",
     targetType: "user",
@@ -251,6 +285,7 @@ export async function POST(request: Request) {
     metadata: {
       role: parsed.data.role,
       name: parsed.data.name,
+      emailProvider: emailResult.provider,
     },
   });
 
@@ -263,8 +298,10 @@ export async function POST(request: Request) {
         role: parsed.data.role,
         banned: false,
         twoFactorEnabled: false,
+        emailVerified: false,
         createdAt: now.toISOString(),
       },
+      inviteSent: true,
     },
     { status: 201 }
   );

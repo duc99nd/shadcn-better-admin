@@ -589,7 +589,7 @@ export function UsersTableView({ currentUserId, canManage, isImpersonating }: Us
             {canManage ? (
               <Button type="button" size="sm" onClick={() => setCreateOpen(true)}>
                 <UserPlus className="h-3.5 w-3.5" />
-                Create user
+                Invite user
               </Button>
             ) : (
               <Badge variant="secondary">Read-only view</Badge>
