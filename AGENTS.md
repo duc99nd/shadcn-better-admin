@@ -9,7 +9,8 @@ Canonical engineering instructions for AI coding agents and contributors working
 - **Framework:** Next.js 16 (App Router, Turbopack, `src/proxy.ts`), React 19, TypeScript strict (`noUncheckedIndexedAccess`, `@typescript-eslint/no-explicit-any: error`)
 - **UI & Styling:** Tailwind CSS v4 (`src/app/globals.css`), shadcn/ui (Radix primitives), `lucide-react`, `next-themes`, `cmdk`, `input-otp`, `sonner`, Recharts (`src/components/ui/chart.tsx`)
 - **Auth & RBAC:** `better-auth` v1.7 (`emailAndPassword`, conditional OAuth, `twoFactor` TOTP + backup codes, `admin` RBAC + impersonation, `nextCookies`)
-- **Data & State:** Drizzle ORM (`@libsql/client` local SQLite default, PostgreSQL-ready via `docs/postgresql.md`), TanStack Table v8, `nuqs` (URL query state), Zod v4
+- **Data & State:** Drizzle ORM (dual-dialect `@libsql/client` SQLite default + native `pg` PostgreSQL auto-selected by `DATABASE_URL`), TanStack Table v8, `nuqs` (URL query state), Zod v4
+- **Email & Deploy:** Pluggable transactional email (`src/lib/email.ts`: console / `nodemailer` SMTP / Resend), multi-stage non-root `Dockerfile` (`output: "standalone"`), `docker-compose.yml`
 - **Quality & Testing:** ESLint (`--max-warnings 0`), Prettier (`prettier-plugin-tailwindcss`), Vitest, Playwright
 
 ---
@@ -20,20 +21,29 @@ Canonical engineering instructions for AI coding agents and contributors working
 src/
 ├── proxy.ts                         # Edge cookie check for /dashboard/:path*
 ├── db/
-│   ├── index.ts                     # Drizzle + libSQL singleton
-│   ├── schema.ts                    # Better Auth + auditLog + userPreference tables
-│   └── seed.ts                      # Idempotent demo seed (Demo Admin + 25 users + 45 logs)
+│   ├── dialect.ts                   # Auto-detects sqlite vs pg from DATABASE_URL
+│   ├── index.ts                     # Dual-dialect Drizzle singleton (@libsql/client / pg)
+│   ├── schema.sqlite.ts             # SQLite schema (8 tables including project)
+│   ├── schema.pg.ts                 # PostgreSQL mirror schema (8 tables including project)
+│   ├── schema.ts                    # Runtime-selected schema export
+│   └── seed.ts                      # Idempotent demo seed (users, sessions, audit logs, projects)
 ├── lib/
-│   ├── auth.ts                      # Better Auth config + hooks.after auto-audit middleware
+│   ├── auth.ts                      # Better Auth config + hooks.before/after security & audit middleware
 │   ├── auth-client.ts               # Better Auth React client (adminClient + twoFactorClient)
-│   ├── auth-guard.ts                # verifySameOrigin(), requireActiveSession(), requireAdminSession()
+│   ├── auth-guard.ts                # verifySameOrigin(), requireActiveSession(), requireNonImpersonatedSession(), requireAdminSession()
 │   ├── permissions.ts               # Access control statements and admin/editor/viewer roles
 │   ├── audit.ts                     # Server recordAuditLog() + request context helper
 │   ├── audit-constants.ts           # Client-safe audit actions and human-readable labels
+│   ├── email.ts                     # Pluggable sendEmail() dispatcher (console / SMTP / Resend)
+│   ├── email-templates.ts           # DESIGN.md HTML/text templates for reset, verify, and invite
+│   ├── password-tokens.ts           # Single-use Better Auth reset/invite token generator
+│   ├── user-recovery.ts             # Admin force password reset, 2FA removal, user detail loader
+│   ├── projects.ts                  # Client-safe Projects Zod schemas, status metadata, diff helper
+│   ├── projects-query.ts            # Portable Drizzle filters & ordering for Projects list/export
 │   ├── csv.ts                       # RFC 4180 CSV serializer with formula-injection protection
-│   ├── sql-utils.ts                 # Parameterized SQL LIKE wildcard escaping (sqlLikeContains)
+│   ├── sql-utils.ts                 # Dialect-aware LIKE/ILIKE wildcard escaping (sqlLikeContains)
 │   ├── redirect.ts                  # Same-origin callbackUrl sanitization (getSafeCallbackUrl)
-│   ├── dashboard-queries.ts         # Real SQLite aggregations for /dashboard overview
+│   ├── dashboard-queries.ts         # Real DB aggregations for /dashboard overview
 │   ├── navigation.ts                # Sidebar groups, dynamic breadcrumbs, route matchers
 │   └── env.ts                       # Typed environment access + production secret guard
 ├── components/
@@ -41,12 +51,13 @@ src/
 │   ├── shell/                       # AdminShell, SidebarNav, Topbar, CommandPalette, ThemeToggle
 │   ├── auth/                        # Sign-in, Sign-up, Forgot/Reset Password, 2FA Challenge
 │   ├── dashboard/                   # Overview Recharts visualizations
-│   ├── users/                       # TanStack Users & RBAC DataTable + dialogs
+│   ├── users/                       # Users DataTable, invite/role/ban dialogs, admin User Detail view
+│   ├── projects/                    # Reference Projects CRUD DataTable & create/edit/delete dialogs
 │   ├── audit/                       # Audit Logs table + JSON detail drawer
 │   └── settings/                    # 2FA/Sessions security panel + Profile/Density settings
 └── app/
     ├── (auth)/                      # Public auth routes (redirects signed-in users)
-    ├── dashboard/                   # Server-protected admin shell + 5 core screens
+    ├── dashboard/                   # Server-protected admin shell + core screens + /users/[id] + /projects
     └── api/                         # Better Auth catch-all + custom REST & CSV export handlers
 ```
 
@@ -74,7 +85,7 @@ src/
    - Serialize all CSV exports with `toCsv()` (`src/lib/csv.ts`) to neutralize formula injection (`=`, `+`, `-`, `@`, `\t`, `\r`).
    - Wrap multi-table writes (such as user + credential account creation) in `db.transaction(...)`.
 5. **SQLite ↔ PostgreSQL portability:**
-   - Keep queries written in standard Drizzle query builders (`eq`, `and`, `or`, `inArray`, `count`, `desc`, `asc`) without SQLite-only pragma hacks in application routes so teams can switch to PostgreSQL using `docs/postgresql.md`.
+   - Keep `src/db/schema.sqlite.ts` and `src/db/schema.pg.ts` strictly synchronized and write all queries with portable Drizzle builders (`eq`, `and`, `or`, `inArray`, `count`, `desc`, `asc`, `sqlLikeContains`) so SQLite and PostgreSQL work identically from `DATABASE_URL`.
 
 ---
 

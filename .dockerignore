@@ -1,0 +1,23 @@
+# Dependencies & build output
+node_modules
+.next
+out
+coverage
+playwright-report
+test-results
+tsconfig.tsbuildinfo
+
+# Local data & secrets
+data
+.env
+.env.*
+!.env.example
+
+# Version control & editor artifacts
+.git
+.gitignore
+.claude
+.vscode
+.idea
+*.log
+docs/screenshots

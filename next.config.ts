@@ -20,6 +20,7 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
+  output: "standalone",
   serverExternalPackages: ["@libsql/client", "libsql", "pg"],
   images: {
     unoptimized: true,

@@ -57,12 +57,13 @@ Open [http://localhost:3000](http://localhost:3000). On first start, `scripts/bo
 
 ## Core Screens & Features
 
-1. **Overview (`/dashboard`)** — 4 real SQLite KPI cards with 7-day deltas, Recharts 14-day Activity AreaChart & RBAC/2FA BarChart, Recent Security Events table, Quick Actions, and Runtime Security Posture card.
-2. **Users & RBAC (`/dashboard/users`)** — Server-side search (`LIKE` wildcard-escaped), role/status/2FA filters synced to URL via `nuqs`, sorting, pagination, Create User modal, Change Role modal, session-revoking Ban/Unban modal, Bulk Actions with `AlertDialog` confirmation, Admin Impersonation, and CSV export.
-3. **Security & Audit Logs (`/dashboard/audit-logs`)** — Automatically captures sign-ins, failed logins, 2FA enable/verify/fail/disable, role changes, bans, impersonation, password changes, and session revocations. Filter by action/actor/category/severity + slide-over JSON Detail Drawer + role-safe CSV export.
-4. **Account Security (`/dashboard/settings/security`)** — Enable/disable TOTP 2FA with scannable QR code & manual key, regenerate/download 8 backup codes, change password with optional session revocation, and revoke individual or all other active sessions (zero raw session tokens ever sent to the browser).
-5. **Profile & Preferences (`/dashboard/settings/profile`)** — Update display name and strict `https://` avatar URL, switch Light/Dark/System themes, and toggle persistent `comfortable` / `compact` interface density.
-6. **Modern Admin Shell** — Collapsible desktop sidebar (cookie-persisted without SSR flicker), mobile `Sheet` drawer, dynamic Topbar breadcrumbs, and global **`⌘K` / `Ctrl+K` Command Palette**.
+1. **Overview (`/dashboard`)** — 4 live database KPI cards with 7-day deltas, Recharts 14-day Activity AreaChart & RBAC/2FA BarChart, Recent Security Events table, Quick Actions, and Runtime Security Posture card (auto-displays SQLite or PostgreSQL).
+2. **Users & RBAC (`/dashboard/users` & `/dashboard/users/[id]`)** — Server-side search (`LIKE`/`ILIKE` wildcard-escaped), role/status/2FA filters synced to URL via `nuqs`, sorting, pagination, invite-only user creation (sends single-use set-password email), Change Role modal, session-revoking Ban/Unban modal, Bulk Actions with `AlertDialog`, Admin Impersonation, CSV export, and an **admin-only User Detail page** (`/dashboard/users/[id]`) featuring active session revocation, **Force Password Reset**, **Lost-Device 2FA Removal** (critical audit event), and user-scoped audit history.
+3. **Projects (`/dashboard/projects`)** — Reference copyable CRUD module demonstrating role-based permissions (`viewer` read-only, `editor` create/edit, `admin` delete), `nuqs` URL-synced filters/sort/pagination, inline Zod validation, `AlertDialog` delete confirmation, and formula-safe CSV export.
+4. **Security & Audit Logs (`/dashboard/audit-logs`)** — Automatically captures sign-ins, failed logins, email verification, invitations, 2FA enable/verify/fail/disable/admin-removal, forced password resets, role changes, bans, impersonation, project CRUD, and session revocations. Filter by action/actor/category/severity + slide-over JSON Detail Drawer (`via <admin>` attribution) + role-safe CSV export.
+5. **Account Security (`/dashboard/settings/security`)** — Enable/disable TOTP 2FA with scannable QR code & manual key, regenerate/download 8 backup codes, change password with optional session revocation, and revoke individual or all other active sessions (zero raw session tokens ever sent to the browser).
+6. **Profile & Preferences (`/dashboard/settings/profile`)** — Update display name and strict `https://` avatar URL, switch Light/Dark/System themes, and toggle persistent `comfortable` / `compact` interface density.
+7. **Modern Admin Shell** — Collapsible desktop sidebar (cookie-persisted without SSR flicker), mobile `Sheet` drawer, dynamic Topbar breadcrumbs, and global **`⌘K` / `Ctrl+K` Command Palette**.
 
 ---
 
@@ -84,7 +85,7 @@ src/
 - **Production Safety:** When `NODE_ENV=production` and `DEMO_MODE` is not `"true"`, demo credentials are never passed to the client or rendered on `/sign-in`, and `src/db/seed.ts` / `scripts/reset-db.mjs` refuse to run without an explicit `--allow-production-seed` flag (or `ALLOW_PRODUCTION_SEED=true`).
 - **Pluggable Transactional Email (`src/lib/email.ts`):** Select `"console"` (default in dev), `"smtp"` (`nodemailer`), or `"resend"` via `EMAIL_PROVIDER`. Powers password resets, optional email verification (`REQUIRE_EMAIL_VERIFICATION="true"`), and invite-only user onboarding (admins send single-use set-password links instead of handling user passwords).
 - **CSV Formula Injection & SQL `LIKE` Protection** tested in Vitest (`src/lib/__tests__/`).
-- **Production Database Ready:** Follow [docs/postgresql.md](docs/postgresql.md) to switch from local SQLite to PostgreSQL, Neon, or Supabase in minutes.
+- **Native SQLite + PostgreSQL Support & Production Packaging:** Auto-switches between local SQLite (`file:...`) and PostgreSQL (`postgres(ql)://...`) from `DATABASE_URL` with matching Drizzle schemas and dialect-aware `LIKE`/`ILIKE` escaping. See [docs/postgresql.md](docs/postgresql.md) and [docs/deploy.md](docs/deploy.md) (multi-stage non-root `Dockerfile`, `docker-compose.yml`, Vercel + Neon, and production security checklist).
 
 ---
 
