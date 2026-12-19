@@ -84,6 +84,19 @@ if (process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET) {
   };
 }
 
+if (
+  process.env.NODE_ENV === "production" &&
+  process.env.NEXT_PHASE !== "phase-production-build" &&
+  !isTrustedProxy()
+) {
+  console.warn(
+    '[auth] TRUST_PROXY is not "true": client IPs cannot be resolved, so Better Auth rate limits ' +
+      "fall back to one shared bucket per path (a single client can exhaust sign-in for everyone) " +
+      'and audit logs record 127.0.0.1. Set TRUST_PROXY="true" when running behind Vercel, ' +
+      "Cloudflare, Nginx, or any proxy that overwrites X-Forwarded-For."
+  );
+}
+
 export const auth = betterAuth({
   appName: "shadcn-better-admin",
   secret: getAuthSecret(),

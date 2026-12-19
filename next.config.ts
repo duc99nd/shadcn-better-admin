@@ -11,7 +11,9 @@ const securityHeaders = [
     ? [
         {
           key: "Strict-Transport-Security",
-          value: "max-age=63072000; includeSubDomains; preload",
+          // `preload` is intentionally omitted: submitting to the HSTS preload list is a
+          // long-lived commitment each deployer should opt into explicitly.
+          value: "max-age=63072000; includeSubDomains",
         },
       ]
     : []),
