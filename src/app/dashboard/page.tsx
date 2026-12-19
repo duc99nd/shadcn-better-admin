@@ -15,6 +15,7 @@ import {
   UserPlus,
   Users,
 } from "lucide-react";
+import { getDbDialectLabel } from "@/db/dialect";
 import { getAuditActionLabel } from "@/lib/audit";
 import { getServerSession } from "@/lib/auth";
 import { getOverviewMetrics } from "@/lib/dashboard-queries";
@@ -67,6 +68,7 @@ export default async function DashboardOverviewPage() {
   const canInspectAudit = canInspectAuditLogs(session?.user.role);
   const twoFactorActive = Boolean(session?.user.twoFactorEnabled);
   const demoMode = isDemoMode();
+  const dbLabel = getDbDialectLabel();
 
   return (
     <div className="space-y-5">
@@ -200,7 +202,7 @@ export default async function DashboardOverviewPage() {
             <div className="space-y-0.5">
               <CardTitle>Recent Security &amp; Audit Events</CardTitle>
               <CardDescription>
-                Latest authentication, RBAC, and session lifecycle actions recorded in SQLite
+                Latest authentication, RBAC, and session lifecycle actions recorded in {dbLabel}
               </CardDescription>
             </div>
             <Button asChild variant="ghost" size="sm" className="shrink-0">
@@ -364,7 +366,7 @@ export default async function DashboardOverviewPage() {
               </div>
               <div className="flex items-center justify-between">
                 <span className="text-muted-foreground">Database Adapter</span>
-                <span className="font-mono text-foreground">Drizzle · SQLite</span>
+                <span className="font-mono text-foreground">Drizzle · {dbLabel}</span>
               </div>
               <div className="flex items-center justify-between">
                 <span className="text-muted-foreground">Demo Autofill</span>

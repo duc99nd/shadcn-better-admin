@@ -11,7 +11,7 @@ import { admin } from "better-auth/plugins/admin";
 import { twoFactor } from "better-auth/plugins/two-factor";
 import { eq } from "drizzle-orm";
 import { headers } from "next/headers";
-import { db, schema } from "@/db";
+import { db, dbDialect, schema } from "@/db";
 import { assertAdminsRemain, LastAdminError } from "@/lib/admin-invariants";
 import { extractRequestContext, recordAuditLog } from "@/lib/audit";
 import { sendEmail } from "@/lib/email";
@@ -110,7 +110,7 @@ export const auth = betterAuth({
   secret: getAuthSecret(),
   baseURL: getAuthBaseUrl(),
   database: drizzleAdapter(db, {
-    provider: "sqlite",
+    provider: dbDialect,
     schema,
   }),
   emailAndPassword: {

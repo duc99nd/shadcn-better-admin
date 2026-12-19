@@ -43,7 +43,9 @@ export default defineConfig({
         process.env.BETTER_AUTH_SECRET ?? "e2e-test-only-placeholder-secret-32-chars",
       BETTER_AUTH_URL: BASE_URL,
       DEMO_MODE: "true",
-      DATABASE_URL: "file:./data/app.db",
+      DATABASE_URL: process.env.DATABASE_URL ?? "file:./data/app.db",
+      EMAIL_PROVIDER: "console",
+      EMAIL_CAPTURE_FILE: process.env.EMAIL_CAPTURE_FILE ?? "data/e2e-emails.jsonl",
     },
   },
 });

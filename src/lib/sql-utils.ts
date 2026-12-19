@@ -1,8 +1,8 @@
-import { sql, type SQL } from "drizzle-orm";
-import type { AnySQLiteColumn } from "drizzle-orm/sqlite-core";
+import { sql, type AnyColumn, type SQL } from "drizzle-orm";
+import { detectDbDialect, type DbDialect } from "@/db/dialect";
 
 /**
- * Escapes SQL LIKE wildcards (`%`, `_`) and the escape character (`\`)
+ * Escapes SQL LIKE / ILIKE wildcards (`%`, `_`) and the escape character (`\`)
  * so user search input is treated strictly as literal characters.
  */
 export function escapeLikePattern(value: string): string {
@@ -10,10 +10,20 @@ export function escapeLikePattern(value: string): string {
 }
 
 /**
- * Builds a parameterized SQLite `LIKE '%...%' ESCAPE '\'` predicate
- * that safely neutralizes `%`, `_`, and `\` in search input.
+ * Builds a dialect-aware parameterized contains predicate that safely neutralizes
+ * `%`, `_`, and `\` in search input:
+ * - PostgreSQL: `ILIKE '%...%' ESCAPE '\'` (case-insensitive)
+ * - SQLite: `LIKE '%...%' ESCAPE '\'` (ASCII case-insensitive)
  */
-export function sqlLikeContains(column: AnySQLiteColumn, rawTerm: string): SQL {
+export function sqlLikeContains(
+  column: AnyColumn,
+  rawTerm: string,
+  dialect: DbDialect = detectDbDialect()
+): SQL {
   const escaped = escapeLikePattern(rawTerm);
-  return sql`${column} LIKE ${`%${escaped}%`} ESCAPE '\\'`;
+  const pattern = `%${escaped}%`;
+  if (dialect === "pg") {
+    return sql`${column} ILIKE ${pattern} ESCAPE '\\'`;
+  }
+  return sql`${column} LIKE ${pattern} ESCAPE '\\'`;
 }

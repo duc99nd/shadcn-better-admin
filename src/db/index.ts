@@ -1,9 +1,16 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createClient, type Client } from "@libsql/client";
-import { drizzle, type LibSQLDatabase } from "drizzle-orm/libsql";
+import { drizzle as drizzleLibsql, type LibSQLDatabase } from "drizzle-orm/libsql";
+import { drizzle as drizzlePg } from "drizzle-orm/node-postgres";
+import { Pool } from "pg";
 import { getDatabaseUrl } from "@/lib/env";
+import { detectDbDialect, type DbDialect } from "./dialect";
+import * as pgSchema from "./schema.pg";
 import * as schema from "./schema";
+import * as sqliteSchema from "./schema.sqlite";
+
+export type AppDatabase = LibSQLDatabase<typeof sqliteSchema>;
 
 function ensureSqliteDirectory(databaseUrl: string): void {
   if (!databaseUrl.startsWith("file:")) {
@@ -20,34 +27,57 @@ function ensureSqliteDirectory(databaseUrl: string): void {
   }
 }
 
+interface DbContainer {
+  dialect: DbDialect;
+  db: AppDatabase;
+  close: () => Promise<void>;
+}
+
 const globalForDb = globalThis as unknown as {
-  __libsqlClient?: Client;
-  __drizzleDb?: LibSQLDatabase<typeof schema>;
+  __dbContainer?: DbContainer;
 };
 
-function createDbInstance(): { client: Client; db: LibSQLDatabase<typeof schema> } {
+function createDbContainer(): DbContainer {
   const url = getDatabaseUrl();
-  ensureSqliteDirectory(url);
+  const dialect = detectDbDialect(url);
 
-  const client = createClient({
+  if (dialect === "pg") {
+    const pool = new Pool({
+      connectionString: url,
+      max: Number(process.env.DATABASE_POOL_MAX ?? "10"),
+    });
+    const pgDb = drizzlePg(pool, { schema: pgSchema });
+    return {
+      dialect,
+      db: pgDb as unknown as AppDatabase,
+      close: async () => {
+        await pool.end();
+      },
+    };
+  }
+
+  ensureSqliteDirectory(url);
+  const client: Client = createClient({
     url,
     authToken: process.env.DATABASE_AUTH_TOKEN,
   });
-
-  const db = drizzle(client, { schema });
-  return { client, db };
+  const sqliteDb = drizzleLibsql(client, { schema: sqliteSchema });
+  return {
+    dialect,
+    db: sqliteDb,
+    close: async () => {
+      client.close();
+    },
+  };
 }
 
-const instance =
-  globalForDb.__libsqlClient && globalForDb.__drizzleDb
-    ? { client: globalForDb.__libsqlClient, db: globalForDb.__drizzleDb }
-    : createDbInstance();
+const container = globalForDb.__dbContainer ?? createDbContainer();
 
 if (process.env.NODE_ENV !== "production") {
-  globalForDb.__libsqlClient = instance.client;
-  globalForDb.__drizzleDb = instance.db;
+  globalForDb.__dbContainer = container;
 }
 
-export const sqliteClient = instance.client;
-export const db = instance.db;
+export const dbDialect: DbDialect = container.dialect;
+export const db: AppDatabase = container.db;
+export const closeDb = container.close;
 export { schema };

@@ -1,6 +1,6 @@
 import { hashPassword } from "better-auth/crypto";
 import { eq } from "drizzle-orm";
-import { db } from "./index";
+import { closeDb, db } from "./index";
 import { account, auditLog, project, session, user, userPreference } from "./schema";
 import { DEMO_ADMIN } from "../lib/demo";
 import type { AppRole } from "../lib/permissions";
@@ -1209,10 +1209,12 @@ async function seed() {
 }
 
 seed()
-  .then(() => {
+  .then(async () => {
+    await closeDb();
     process.exit(0);
   })
-  .catch((error) => {
+  .catch(async (error) => {
     console.error("[seed] Failed:", error);
+    await closeDb().catch(() => undefined);
     process.exit(1);
   });

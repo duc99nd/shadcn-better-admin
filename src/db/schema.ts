@@ -1,154 +1,27 @@
-import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { detectDbDialect } from "./dialect";
+import * as pgSchema from "./schema.pg";
+import * as sqliteSchema from "./schema.sqlite";
 
-export const user = sqliteTable(
-  "user",
-  {
-    id: text("id").primaryKey(),
-    name: text("name").notNull(),
-    email: text("email").notNull().unique(),
-    emailVerified: integer("email_verified", { mode: "boolean" }).notNull().default(false),
-    image: text("image"),
-    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
-    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
-    role: text("role").notNull().default("viewer"),
-    banned: integer("banned", { mode: "boolean" }).notNull().default(false),
-    banReason: text("ban_reason"),
-    banExpires: integer("ban_expires", { mode: "timestamp_ms" }),
-    twoFactorEnabled: integer("two_factor_enabled", { mode: "boolean" }).notNull().default(false),
-  },
-  (table) => [
-    index("user_role_idx").on(table.role),
-    index("user_created_at_idx").on(table.createdAt),
-  ]
-);
+/**
+ * Runtime-selected schema matching `DATABASE_URL` (`sqlite` default, `pg` for PostgreSQL).
+ * Both schema modules define identical tables, columns, and JS value types; exported symbols
+ * share the canonical Drizzle table type so portable query builders stay strictly typed.
+ */
+const active = (detectDbDialect() === "pg"
+  ? pgSchema
+  : sqliteSchema) as unknown as typeof sqliteSchema;
 
-export const session = sqliteTable(
-  "session",
-  {
-    id: text("id").primaryKey(),
-    expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
-    token: text("token").notNull().unique(),
-    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
-    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
-    ipAddress: text("ip_address"),
-    userAgent: text("user_agent"),
-    userId: text("user_id")
-      .notNull()
-      .references(() => user.id, { onDelete: "cascade" }),
-    impersonatedBy: text("impersonated_by"),
-  },
-  (table) => [index("session_user_id_idx").on(table.userId)]
-);
+export const user = active.user;
+export const session = active.session;
+export const account = active.account;
+export const verification = active.verification;
+export const twoFactor = active.twoFactor;
+export const auditLog = active.auditLog;
+export const userPreference = active.userPreference;
+export const project = active.project;
 
-export const account = sqliteTable(
-  "account",
-  {
-    id: text("id").primaryKey(),
-    accountId: text("account_id").notNull(),
-    providerId: text("provider_id").notNull(),
-    userId: text("user_id")
-      .notNull()
-      .references(() => user.id, { onDelete: "cascade" }),
-    accessToken: text("access_token"),
-    refreshToken: text("refresh_token"),
-    idToken: text("id_token"),
-    accessTokenExpiresAt: integer("access_token_expires_at", { mode: "timestamp_ms" }),
-    refreshTokenExpiresAt: integer("refresh_token_expires_at", { mode: "timestamp_ms" }),
-    scope: text("scope"),
-    password: text("password"),
-    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
-    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
-  },
-  (table) => [index("account_user_id_idx").on(table.userId)]
-);
-
-export const verification = sqliteTable(
-  "verification",
-  {
-    id: text("id").primaryKey(),
-    identifier: text("identifier").notNull(),
-    value: text("value").notNull(),
-    expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
-    createdAt: integer("created_at", { mode: "timestamp_ms" }),
-    updatedAt: integer("updated_at", { mode: "timestamp_ms" }),
-  },
-  (table) => [index("verification_identifier_idx").on(table.identifier)]
-);
-
-export const twoFactor = sqliteTable(
-  "two_factor",
-  {
-    id: text("id").primaryKey(),
-    secret: text("secret").notNull(),
-    backupCodes: text("backup_codes").notNull(),
-    userId: text("user_id")
-      .notNull()
-      .references(() => user.id, { onDelete: "cascade" }),
-    verified: integer("verified", { mode: "boolean" }).notNull().default(true),
-    failedVerificationCount: integer("failed_verification_count").notNull().default(0),
-    lockedUntil: integer("locked_until", { mode: "timestamp_ms" }),
-  },
-  (table) => [
-    index("two_factor_user_id_idx").on(table.userId),
-    index("two_factor_secret_idx").on(table.secret),
-  ]
-);
-
-export const auditLog = sqliteTable(
-  "audit_log",
-  {
-    id: text("id").primaryKey(),
-    action: text("action").notNull(),
-    category: text("category").notNull(),
-    severity: text("severity").notNull().default("info"),
-    actorId: text("actor_id").references(() => user.id, { onDelete: "set null" }),
-    actorEmail: text("actor_email").notNull(),
-    actorName: text("actor_name").notNull(),
-    targetType: text("target_type"),
-    targetId: text("target_id"),
-    targetLabel: text("target_label"),
-    ipAddress: text("ip_address"),
-    userAgent: text("user_agent"),
-    metadata: text("metadata").notNull().default("{}"),
-    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
-  },
-  (table) => [
-    index("audit_log_action_idx").on(table.action),
-    index("audit_log_category_idx").on(table.category),
-    index("audit_log_actor_id_idx").on(table.actorId),
-    index("audit_log_created_at_idx").on(table.createdAt),
-  ]
-);
-
-export const userPreference = sqliteTable("user_preference", {
-  userId: text("user_id")
-    .primaryKey()
-    .references(() => user.id, { onDelete: "cascade" }),
-  density: text("density").notNull().default("comfortable"),
-  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
-});
-
-export const project = sqliteTable(
-  "project",
-  {
-    id: text("id").primaryKey(),
-    name: text("name").notNull(),
-    description: text("description"),
-    status: text("status", { enum: ["active", "paused", "archived"] })
-      .notNull()
-      .default("active"),
-    ownerId: text("owner_id").references(() => user.id, { onDelete: "set null" }),
-    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
-    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
-  },
-  (table) => [
-    index("project_status_idx").on(table.status),
-    index("project_owner_id_idx").on(table.ownerId),
-  ]
-);
-
-export type UserRecord = typeof user.$inferSelect;
-export type SessionRecord = typeof session.$inferSelect;
-export type AuditLogRecord = typeof auditLog.$inferSelect;
-export type UserPreferenceRecord = typeof userPreference.$inferSelect;
-export type ProjectRecord = typeof project.$inferSelect;
+export type UserRecord = typeof sqliteSchema.user.$inferSelect;
+export type SessionRecord = typeof sqliteSchema.session.$inferSelect;
+export type AuditLogRecord = typeof sqliteSchema.auditLog.$inferSelect;
+export type UserPreferenceRecord = typeof sqliteSchema.userPreference.$inferSelect;
+export type ProjectRecord = typeof sqliteSchema.project.$inferSelect;
