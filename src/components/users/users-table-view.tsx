@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   flexRender,
@@ -29,6 +30,7 @@ import {
   UserCheck,
   UserCog,
   UserPlus,
+  UserSearch,
 } from "lucide-react";
 import { toast } from "sonner";
 import { authClient } from "@/lib/auth-client";
@@ -360,7 +362,16 @@ export function UsersTableView({ currentUserId, canManage, isImpersonating }: Us
               </Avatar>
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
-                  <span className="truncate font-medium text-foreground">{item.name}</span>
+                  {canManage ? (
+                    <Link
+                      href={`/dashboard/users/${item.id}`}
+                      className="truncate font-medium text-foreground underline-offset-4 hover:underline"
+                    >
+                      {item.name}
+                    </Link>
+                  ) : (
+                    <span className="truncate font-medium text-foreground">{item.name}</span>
+                  )}
                   {isSelf && <Badge variant="secondary">You</Badge>}
                 </div>
                 <p className="truncate font-mono text-[11.5px] text-muted-foreground">
@@ -476,6 +487,13 @@ export function UsersTableView({ currentUserId, canManage, isImpersonating }: Us
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
+                  <DropdownMenuItem asChild>
+                    <Link href={`/dashboard/users/${item.id}`}>
+                      <UserSearch className="h-4 w-4 text-muted-foreground" />
+                      <span>View details</span>
+                    </Link>
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
                   <DropdownMenuItem onClick={() => setRoleTarget(item)} disabled={isSelf}>
                     <UserCog className="h-4 w-4 text-muted-foreground" />
                     <span>Change role</span>

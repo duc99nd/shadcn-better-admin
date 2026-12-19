@@ -6,6 +6,7 @@ import { session as sessionTable, user } from "@/db/schema";
 import { assertAdminsRemain, LastAdminError } from "@/lib/admin-invariants";
 import { requireAdminSession, verifySameOrigin } from "@/lib/auth-guard";
 import { APP_ROLES } from "@/lib/permissions";
+import { loadUserDetail } from "@/lib/user-recovery";
 
 const patchUserSchema = z.discriminatedUnion("action", [
   z.object({
@@ -20,6 +21,25 @@ const patchUserSchema = z.discriminatedUnion("action", [
     action: z.literal("unban"),
   }),
 ]);
+
+export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
+  const guard = await requireAdminSession();
+  if (!guard.ok) {
+    return guard.response;
+  }
+
+  const { id } = await context.params;
+  if (!id) {
+    return NextResponse.json({ error: "Missing user ID" }, { status: 400 });
+  }
+
+  const detail = await loadUserDetail(db, id);
+  if (!detail) {
+    return NextResponse.json({ error: "User not found" }, { status: 404 });
+  }
+
+  return NextResponse.json(detail);
+}
 
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
   const originCheck = verifySameOrigin(request);
