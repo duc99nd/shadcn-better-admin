@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { chromium } from "@playwright/test";
 
-const BASE_URL = process.env.SCREENSHOT_URL ?? "http://127.0.0.1:3100";
+const BASE_URL = process.env.SCREENSHOT_URL ?? "http://localhost:3100";
 const OUT_DIR = path.join(process.cwd(), "docs", "screenshots");
 
 async function capture() {
@@ -41,7 +41,13 @@ async function capture() {
   await page.waitForTimeout(400);
   await page.screenshot({ path: path.join(OUT_DIR, "users-dark.png") });
 
-  // 4. Security & 2FA (Light)
+  // 4. Projects Reference CRUD Module (Dark)
+  await page.goto(`${BASE_URL}/dashboard/projects`, { waitUntil: "networkidle" });
+  await page.waitForSelector("text=Atlas Billing Migration");
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: path.join(OUT_DIR, "projects-dark.png") });
+
+  // 5. Security & 2FA (Light)
   await page.goto(`${BASE_URL}/dashboard/settings/security`, { waitUntil: "networkidle" });
   await page.evaluate(() => {
     document.documentElement.classList.remove("dark");
@@ -50,8 +56,18 @@ async function capture() {
   await page.waitForTimeout(400);
   await page.screenshot({ path: path.join(OUT_DIR, "security-light.png") });
 
+  // 6. Admin User Detail & Recovery Controls (Light)
+  await page.goto(`${BASE_URL}/dashboard/users/seed-user-04`, { waitUntil: "networkidle" });
+  await page.waitForSelector("text=seed-session-daniel-chrome");
+  await page.evaluate(() => {
+    document.documentElement.classList.remove("dark");
+    localStorage.setItem("theme", "light");
+  });
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: path.join(OUT_DIR, "user-detail-light.png") });
+
   await browser.close();
-  console.log("[screenshots] Saved 4 screenshots to docs/screenshots/");
+  console.log("[screenshots] Saved 6 screenshots to docs/screenshots/");
 }
 
 capture().catch((err) => {

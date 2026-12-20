@@ -18,9 +18,13 @@ Clone and launch a live demo in **two commands** with zero database setup (local
 | ---------------------------------------------------- | ------------------------------------------------------ |
 | ![Overview Dark](docs/screenshots/overview-dark.png) | ![Overview Light](docs/screenshots/overview-light.png) |
 
-| Users & RBAC DataTable                           | Account Security (2FA & Active Sessions)               |
+| Users & RBAC DataTable                           | Admin User Detail & Recovery                           |
 | ------------------------------------------------ | ------------------------------------------------------ |
-| ![Users & RBAC](docs/screenshots/users-dark.png) | ![Security & 2FA](docs/screenshots/security-light.png) |
+| ![Users & RBAC](docs/screenshots/users-dark.png) | ![User Detail](docs/screenshots/user-detail-light.png) |
+
+| Projects CRUD (Reference Module)                | Account Security (2FA & Active Sessions)               |
+| ----------------------------------------------- | ------------------------------------------------------ |
+| ![Projects](docs/screenshots/projects-dark.png) | ![Security & 2FA](docs/screenshots/security-light.png) |
 
 ---
 
