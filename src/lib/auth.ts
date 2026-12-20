@@ -1,3 +1,4 @@
+import { passkey } from "@better-auth/passkey";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import {
@@ -7,6 +8,7 @@ import {
   isAPIError,
 } from "better-auth/api";
 import { nextCookies } from "better-auth/next-js";
+import { haveIBeenPwned } from "better-auth/plugins";
 import { admin } from "better-auth/plugins/admin";
 import { twoFactor } from "better-auth/plugins/two-factor";
 import { eq } from "drizzle-orm";
@@ -20,7 +22,10 @@ import {
   getAuthBaseUrl,
   getAuthSecret,
   getEmailProvider,
+  getPasskeyRpId,
+  getRateLimitStorage,
   isEmailVerificationRequired,
+  isHibpCheckEnabled,
   isTrustedProxy,
 } from "@/lib/env";
 import { ac, roles } from "@/lib/permissions";
@@ -37,7 +42,7 @@ function getString(obj: Record<string, unknown>, key: string): string | undefine
   return typeof val === "string" ? val : undefined;
 }
 
-const IMPERSONATION_BLOCKED_PATHS = new Set<string>([
+export const IMPERSONATION_BLOCKED_PATHS = new Set<string>([
   "/change-password",
   "/set-password",
   "/change-email",
@@ -51,6 +56,10 @@ const IMPERSONATION_BLOCKED_PATHS = new Set<string>([
   "/revoke-session",
   "/revoke-other-sessions",
   "/revoke-sessions",
+  "/passkey/generate-register-options",
+  "/passkey/verify-registration",
+  "/passkey/delete-passkey",
+  "/passkey/update-passkey",
 ]);
 
 async function resolveImpersonatorMeta(
@@ -196,15 +205,16 @@ export const auth = betterAuth({
     },
   },
   // Explicit rate limiting with tight custom rules on sensitive auth endpoints.
-  // Note: `storage: "memory"` is scoped per Node.js process/instance. For multi-replica
-  // production deployments, configure Redis secondaryStorage or `storage: "database"`.
+  // Default `storage: "memory"` is scoped per Node.js process/instance. Set
+  // `RATE_LIMIT_STORAGE=database` to share rate-limit buckets across replicas via `rate_limit`.
   rateLimit: {
     enabled: true,
     window: 60,
     max: 100,
-    storage: "memory",
+    storage: getRateLimitStorage(),
     customRules: {
       "/sign-in/email": { window: 60, max: 10 },
+      "/passkey/verify-authentication": { window: 60, max: 10 },
       "/two-factor/verify-totp": { window: 60, max: 5 },
       "/two-factor/verify-backup-code": { window: 60, max: 5 },
       "/forget-password": { window: 300, max: 5 },
@@ -222,7 +232,7 @@ export const auth = betterAuth({
         if (active?.session.impersonatedBy) {
           throw new APIError("FORBIDDEN", {
             message:
-              "Security actions (password, 2FA, email, session revocation) are disabled while impersonating another user.",
+              "Security actions (password, 2FA, passkeys, email, session revocation) are disabled while impersonating another user.",
           });
         }
         return;
@@ -347,7 +357,98 @@ export const auth = betterAuth({
         return;
       }
 
+      if (path === "/passkey/verify-authentication") {
+        if (failed) {
+          await recordAuditLog({
+            action: "auth.sign_in_failed",
+            category: "auth",
+            severity: "warning",
+            actorEmail: "passkey-challenge",
+            actorName: "Passkey Sign-In",
+            ipAddress,
+            userAgent,
+            metadata: {
+              method: "passkey",
+              reason: returned instanceof Error ? returned.message : "authentication_failed",
+            },
+          });
+          return;
+        }
+        const returnedPayload = asRecord(returned);
+        const returnedUser = asRecord(returnedPayload.user);
+        const returnedSession = asRecord(returnedPayload.session);
+        const actorId = actor?.id ?? getString(returnedUser, "id") ?? null;
+        const actorEmail = actor?.email ?? getString(returnedUser, "email") ?? "passkey-user";
+        const actorName = actor?.name ?? getString(returnedUser, "name") ?? actorEmail;
+        const sessionId = activeSession?.session.id ?? getString(returnedSession, "id") ?? null;
+
+        await recordAuditLog({
+          action: "auth.passkey_sign_in",
+          category: "auth",
+          severity: "info",
+          actorId,
+          actorEmail,
+          actorName,
+          targetType: "session",
+          targetId: sessionId,
+          targetLabel: actorEmail,
+          ipAddress,
+          userAgent,
+          metadata: { method: "passkey", ...impersonationMeta },
+        });
+        return;
+      }
+
       if (failed) {
+        return;
+      }
+
+      if (path === "/passkey/verify-registration" && actor) {
+        const createdPasskey = asRecord(returned);
+        const passkeyId = getString(createdPasskey, "id") ?? null;
+        const passkeyName = getString(createdPasskey, "name") ?? "Passkey";
+        await recordAuditLog({
+          action: "security.passkey_added",
+          category: "security",
+          severity: "info",
+          actorId: actor.id,
+          actorEmail: actor.email,
+          actorName: actor.name,
+          targetType: "passkey",
+          targetId: passkeyId,
+          targetLabel: passkeyName,
+          ipAddress,
+          userAgent,
+          metadata: {
+            name: passkeyName,
+            deviceType: getString(createdPasskey, "deviceType") ?? null,
+            backedUp: Boolean(createdPasskey.backedUp),
+            aaguid: getString(createdPasskey, "aaguid") ?? null,
+            ...impersonationMeta,
+          },
+        });
+        return;
+      }
+
+      if (path === "/passkey/delete-passkey" && actor) {
+        const passkeyId = getString(body, "id") ?? null;
+        await recordAuditLog({
+          action: "security.passkey_removed",
+          category: "security",
+          severity: "warning",
+          actorId: actor.id,
+          actorEmail: actor.email,
+          actorName: actor.name,
+          targetType: "passkey",
+          targetId: passkeyId,
+          targetLabel: actor.email,
+          ipAddress,
+          userAgent,
+          metadata: {
+            passkeyId,
+            ...impersonationMeta,
+          },
+        });
         return;
       }
 
@@ -673,6 +774,33 @@ export const auth = betterAuth({
       defaultRole: "viewer",
       adminRoles: ["admin"],
       allowImpersonatingAdmins: false,
+    }),
+    passkey({
+      rpID: getPasskeyRpId(),
+      rpName: "shadcn-better-admin",
+      authentication: {
+        // Prevent suspended accounts from minting a session via Passkey WebAuthn.
+        async afterVerification({ clientData }) {
+          const [owner] = await db
+            .select({
+              banned: schema.user.banned,
+              banExpires: schema.user.banExpires,
+            })
+            .from(schema.passkey)
+            .innerJoin(schema.user, eq(schema.passkey.userId, schema.user.id))
+            .where(eq(schema.passkey.credentialID, clientData.id))
+            .limit(1);
+
+          if (owner?.banned && (!owner.banExpires || owner.banExpires > new Date())) {
+            throw new APIError("FORBIDDEN", {
+              message: "This account has been suspended by an administrator.",
+            });
+          }
+        },
+      },
+    }),
+    haveIBeenPwned({
+      enabled: isHibpCheckEnabled(),
     }),
     nextCookies(),
   ],

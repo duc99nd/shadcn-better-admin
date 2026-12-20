@@ -1,6 +1,6 @@
 {
   "name": "shadcn-better-admin",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Production-ready Next.js 16 + shadcn/ui + Better Auth admin dashboard starter with real 2FA, RBAC, Session Management, and Audit Logs.",
   "private": true,
   "license": "MIT",
@@ -24,6 +24,7 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
+    "@better-auth/passkey": "^1.7.31",
     "@libsql/client": "^0.18.0",
     "@radix-ui/react-alert-dialog": "^1.2.6",
     "@radix-ui/react-avatar": "^1.1.10",

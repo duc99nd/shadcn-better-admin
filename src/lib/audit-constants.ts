@@ -33,6 +33,12 @@ export const AUDIT_ACTIONS = [
   "project.created",
   "project.updated",
   "project.deleted",
+  "auth.passkey_sign_in",
+  "security.passkey_added",
+  "security.passkey_removed",
+  "api_key.created",
+  "api_key.revoked",
+  "api_key.revoked_by_admin",
 ] as const;
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
@@ -152,6 +158,36 @@ export const AUDIT_ACTION_META: Record<
   "project.created": { label: "Project created", category: "projects", severity: "info" },
   "project.updated": { label: "Project updated", category: "projects", severity: "info" },
   "project.deleted": { label: "Project deleted", category: "projects", severity: "warning" },
+  "auth.passkey_sign_in": {
+    label: "Signed in with passkey",
+    category: "auth",
+    severity: "info",
+  },
+  "security.passkey_added": {
+    label: "Passkey registered",
+    category: "security",
+    severity: "info",
+  },
+  "security.passkey_removed": {
+    label: "Passkey removed",
+    category: "security",
+    severity: "warning",
+  },
+  "api_key.created": {
+    label: "API key created",
+    category: "security",
+    severity: "info",
+  },
+  "api_key.revoked": {
+    label: "API key revoked",
+    category: "security",
+    severity: "warning",
+  },
+  "api_key.revoked_by_admin": {
+    label: "API key revoked by admin",
+    category: "users",
+    severity: "warning",
+  },
 };
 
 export function getAuditActionLabel(action: string): string {

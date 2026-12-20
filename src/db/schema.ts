@@ -19,9 +19,15 @@ export const twoFactor = active.twoFactor;
 export const auditLog = active.auditLog;
 export const userPreference = active.userPreference;
 export const project = active.project;
+export const passkey = active.passkey;
+export const apiKey = active.apiKey;
+export const rateLimit = active.rateLimit;
 
 export type UserRecord = typeof sqliteSchema.user.$inferSelect;
 export type SessionRecord = typeof sqliteSchema.session.$inferSelect;
 export type AuditLogRecord = typeof sqliteSchema.auditLog.$inferSelect;
 export type UserPreferenceRecord = typeof sqliteSchema.userPreference.$inferSelect;
 export type ProjectRecord = typeof sqliteSchema.project.$inferSelect;
+export type PasskeyRecord = typeof sqliteSchema.passkey.$inferSelect;
+export type ApiKeyRecord = typeof sqliteSchema.apiKey.$inferSelect;
+export type RateLimitRecord = typeof sqliteSchema.rateLimit.$inferSelect;

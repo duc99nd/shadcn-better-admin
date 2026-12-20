@@ -1,6 +1,7 @@
 const DEV_FALLBACK_SECRET = "local-dev-only-better-auth-secret-please-run-setup-32";
 
 export type EmailProviderType = "console" | "smtp" | "resend";
+export type RateLimitStorageType = "memory" | "database";
 
 export function isDemoMode(env: NodeJS.ProcessEnv = process.env): boolean {
   const raw = env.DEMO_MODE?.trim().toLowerCase();
@@ -19,6 +20,36 @@ export function isTrustedProxy(env: NodeJS.ProcessEnv = process.env): boolean {
 
 export function isEmailVerificationRequired(env: NodeJS.ProcessEnv = process.env): boolean {
   return env.REQUIRE_EMAIL_VERIFICATION?.trim().toLowerCase() === "true";
+}
+
+export function getRateLimitStorage(
+  env: Partial<NodeJS.ProcessEnv> = process.env
+): RateLimitStorageType {
+  const raw = env.RATE_LIMIT_STORAGE?.trim().toLowerCase();
+  if (raw === "database") {
+    return "database";
+  }
+  return "memory";
+}
+
+export function isHibpCheckEnabled(env: Partial<NodeJS.ProcessEnv> = process.env): boolean {
+  return env.ENABLE_HIBP_CHECK?.trim().toLowerCase() === "true";
+}
+
+export function getPasskeyRpId(env: Partial<NodeJS.ProcessEnv> = process.env): string {
+  const explicit = env.PASSKEY_RP_ID?.trim();
+  if (explicit) {
+    return explicit;
+  }
+  const baseUrl = env.BETTER_AUTH_URL?.trim();
+  if (baseUrl) {
+    try {
+      return new URL(baseUrl).hostname;
+    } catch {
+      // Fallback to localhost if BETTER_AUTH_URL is malformed
+    }
+  }
+  return "localhost";
 }
 
 export function getEmailProvider(env: NodeJS.ProcessEnv = process.env): EmailProviderType {
