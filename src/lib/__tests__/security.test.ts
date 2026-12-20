@@ -2,9 +2,15 @@ import { afterEach, describe, expect, it } from "vitest";
 import { NextRequest } from "next/server";
 import { assertAdminsRemain, LastAdminError } from "@/lib/admin-invariants";
 import { extractRequestContext } from "@/lib/audit";
-import { auth } from "@/lib/auth";
+import { auth, IMPERSONATION_BLOCKED_PATHS } from "@/lib/auth";
 import { verifySameOrigin, withImpersonationMetadata } from "@/lib/auth-guard";
-import { isDemoMode, isTrustedProxy } from "@/lib/env";
+import {
+  getPasskeyRpId,
+  getRateLimitStorage,
+  isDemoMode,
+  isHibpCheckEnabled,
+  isTrustedProxy,
+} from "@/lib/env";
 import { adminRole } from "@/lib/permissions";
 import { assertSeedAllowed } from "@/lib/seed-guard";
 import { escapeLikePattern } from "@/lib/sql-utils";
@@ -226,16 +232,46 @@ describe("Proxy Content-Security-Policy with per-request nonce", () => {
   });
 });
 
-describe("Better Auth rateLimit configuration", () => {
+describe("Better Auth rateLimit, Passkey impersonation lock, and HIBP env configuration", () => {
   it("enables explicit rate limiting with tight custom rules on sensitive endpoints", () => {
     const rl = auth.options.rateLimit;
     expect(rl?.enabled).toBe(true);
-    expect(rl?.storage).toBe("memory");
+    expect(rl?.storage).toBe(getRateLimitStorage());
     expect(rl?.customRules?.["/sign-in/email"]).toEqual({ window: 60, max: 10 });
+    expect(rl?.customRules?.["/passkey/verify-authentication"]).toEqual({ window: 60, max: 10 });
     expect(rl?.customRules?.["/two-factor/verify-totp"]).toEqual({ window: 60, max: 5 });
     expect(rl?.customRules?.["/two-factor/verify-backup-code"]).toEqual({ window: 60, max: 5 });
     expect(rl?.customRules?.["/forget-password"]).toEqual({ window: 300, max: 5 });
     expect(rl?.customRules?.["/request-password-reset"]).toEqual({ window: 300, max: 5 });
+  });
+
+  it("blocks passkey mutations while impersonating", () => {
+    expect(IMPERSONATION_BLOCKED_PATHS.has("/passkey/generate-register-options")).toBe(true);
+    expect(IMPERSONATION_BLOCKED_PATHS.has("/passkey/verify-registration")).toBe(true);
+    expect(IMPERSONATION_BLOCKED_PATHS.has("/passkey/delete-passkey")).toBe(true);
+    expect(IMPERSONATION_BLOCKED_PATHS.has("/passkey/update-passkey")).toBe(true);
+  });
+
+  it("resolves RATE_LIMIT_STORAGE, ENABLE_HIBP_CHECK, and PASSKEY_RP_ID safely", () => {
+    expect(getRateLimitStorage({})).toBe("memory");
+    expect(getRateLimitStorage({ RATE_LIMIT_STORAGE: "database" })).toBe("database");
+    expect(getRateLimitStorage({ RATE_LIMIT_STORAGE: "DATABASE" })).toBe("database");
+    expect(getRateLimitStorage({ RATE_LIMIT_STORAGE: "invalid" })).toBe("memory");
+
+    expect(isHibpCheckEnabled({})).toBe(false);
+    expect(isHibpCheckEnabled({ ENABLE_HIBP_CHECK: "false" })).toBe(false);
+    expect(isHibpCheckEnabled({ ENABLE_HIBP_CHECK: "true" })).toBe(true);
+
+    expect(getPasskeyRpId({})).toBe("localhost");
+    expect(getPasskeyRpId({ BETTER_AUTH_URL: "https://admin.example.com:8443" })).toBe(
+      "admin.example.com"
+    );
+    expect(
+      getPasskeyRpId({
+        BETTER_AUTH_URL: "https://admin.example.com",
+        PASSKEY_RP_ID: "example.com",
+      })
+    ).toBe("example.com");
   });
 });
 

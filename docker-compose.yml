@@ -50,6 +50,9 @@ services:
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:-replace-with-openssl-rand-base64-32-before-production}
       BETTER_AUTH_URL: ${BETTER_AUTH_URL:-http://localhost:3000}
       TRUST_PROXY: ${TRUST_PROXY:-false}
+      RATE_LIMIT_STORAGE: ${RATE_LIMIT_STORAGE:-database}
+      ENABLE_HIBP_CHECK: ${ENABLE_HIBP_CHECK:-false}
+      PASSKEY_RP_ID: ${PASSKEY_RP_ID:-}
       DEMO_MODE: ${DEMO_MODE:-false}
       EMAIL_PROVIDER: ${EMAIL_PROVIDER:-console}
       EMAIL_FROM: ${EMAIL_FROM:-shadcn-better-admin <no-reply@shadcn-better-admin.dev>}

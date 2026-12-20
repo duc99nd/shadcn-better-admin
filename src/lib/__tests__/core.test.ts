@@ -44,6 +44,11 @@ describe("Navigation & breadcrumbs", () => {
       { label: "Settings" },
       { label: "Security & 2FA" },
     ]);
+    expect(getBreadcrumbs("/dashboard/settings/api-keys")).toEqual([
+      { label: "Dashboard", href: "/dashboard" },
+      { label: "Settings" },
+      { label: "API Keys" },
+    ]);
   });
 
   it("matches exact overview route without highlighting on nested routes", () => {
@@ -100,10 +105,16 @@ describe("Safe callback URL sanitization", () => {
 });
 
 describe("Audit action metadata", () => {
-  it("resolves human-readable labels including impersonation events", () => {
+  it("resolves human-readable labels including impersonation, passkey, and API key events", () => {
     expect(getAuditActionLabel("user.impersonated")).toBe("Impersonation started");
     expect(getAuditActionLabel("user.impersonation_stopped")).toBe("Impersonation stopped");
     expect(getAuditActionLabel("security.2fa_failed")).toBe("Failed 2FA verification");
+    expect(getAuditActionLabel("auth.passkey_sign_in")).toBe("Signed in with passkey");
+    expect(getAuditActionLabel("security.passkey_added")).toBe("Passkey registered");
+    expect(getAuditActionLabel("security.passkey_removed")).toBe("Passkey removed");
+    expect(getAuditActionLabel("api_key.created")).toBe("API key created");
+    expect(getAuditActionLabel("api_key.revoked")).toBe("API key revoked");
+    expect(getAuditActionLabel("api_key.revoked_by_admin")).toBe("API key revoked by admin");
     expect(getAuditActionLabel("custom.event")).toBe("custom.event");
   });
 });

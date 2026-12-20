@@ -409,14 +409,43 @@ test.describe("shadcn-better-admin smoke & security E2E", () => {
     });
     expect(impChangeEmail.status()).toBe(403);
 
+    const impCreateApiKey = await page.request.post("/api/security/api-keys", {
+      headers: { origin: ORIGIN },
+      data: { name: "Blocked Key", scopes: ["projects:read"], expiresIn: "30d" },
+    });
+    expect(impCreateApiKey.status()).toBe(403);
+
+    const impRevokeApiKey = await page.request.delete("/api/security/api-keys/nonexistent", {
+      headers: { origin: ORIGIN },
+    });
+    expect(impRevokeApiKey.status()).toBe(403);
+
+    const impPasskeyRegOpts = await page.request.get("/api/auth/passkey/generate-register-options");
+    expect(impPasskeyRegOpts.status()).toBe(403);
+
+    const impPasskeyDelete = await page.request.post("/api/auth/passkey/delete-passkey", {
+      headers: { origin: ORIGIN },
+      data: { id: "nonexistent" },
+    });
+    expect(impPasskeyDelete.status()).toBe(403);
+
     // Visit Security Settings while impersonating: verify lock notice and disabled buttons
     await sidebarNav.getByRole("link", { name: "Security & 2FA", exact: true }).click();
     await expect(page).toHaveURL(/\/dashboard\/settings\/security/);
     await expect(
       page.getByText(/Account security controls .* are locked while impersonating/i)
     ).toBeVisible();
+    await expect(page.getByRole("button", { name: "Add passkey" })).toBeDisabled();
     await expect(page.getByRole("button", { name: "Update password" })).toBeDisabled();
     await expect(page.getByRole("button", { name: /Revoke other sessions/i })).toBeDisabled();
+
+    // Visit API Keys while impersonating: verify lock notice and disabled create button
+    await sidebarNav.getByRole("link", { name: "API Keys", exact: true }).click();
+    await expect(page).toHaveURL(/\/dashboard\/settings\/api-keys/);
+    await expect(
+      page.getByText(/API key creation and revocation are locked while impersonating/i)
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: "Create API key" })).toBeDisabled();
 
     // Perform an allowed non-security mutation while impersonating (density preference) to verify centralized audit attribution
     const impPrefRes = await page.request.patch("/api/profile/preferences", {
@@ -463,6 +492,7 @@ test.describe("shadcn-better-admin smoke & security E2E", () => {
     await sidebarNav.getByRole("link", { name: "Security & 2FA", exact: true }).click();
     await expect(page).toHaveURL(/\/dashboard\/settings\/security/);
     await expect(page.getByText("Two-Factor Authentication (TOTP)")).toBeVisible();
+    await expect(page.getByText("Passkeys & Security Keys")).toBeVisible();
     await expect(page.getByText("Active Sessions", { exact: true })).toBeVisible();
     await expect(page.getByText("Current session")).toBeVisible();
 
@@ -473,6 +503,59 @@ test.describe("shadcn-better-admin smoke & security E2E", () => {
     await expect(page.getByText("Revoke this session?")).toBeVisible();
     await page.getByRole("button", { name: "Revoke session" }).click();
     await expect(revokeButtons).toHaveCount(initialRevokeCount - 1);
+
+    // 8b. API Keys: Create copy-once key -> Bearer GET & POST /api/projects -> Admin revoke on /dashboard/users/[id] -> 401
+    await sidebarNav.getByRole("link", { name: "API Keys", exact: true }).click();
+    await expect(page).toHaveURL(/\/dashboard\/settings\/api-keys/);
+    await expect(page.getByRole("heading", { name: "API Keys", level: 1 })).toBeVisible();
+
+    await page.getByRole("button", { name: "Create API key" }).click();
+    await page.getByLabel("Key name").fill("E2E Automation Key");
+    await page.getByRole("checkbox", { name: /Write projects/i }).click();
+    await page.getByRole("button", { name: "Create key" }).click();
+
+    const rawApiKey = await page.locator("#revealed-api-key").inputValue();
+    expect(rawApiKey).toMatch(/^sba_[A-Za-z0-9_-]{32,}$/);
+    await page.getByRole("button", { name: "Done" }).click();
+    await expect(page.getByText("E2E Automation Key", { exact: true })).toBeVisible();
+
+    // Verify Bearer token works in a fresh cookieless request context (no cookies, no Origin header)
+    const apiContext = await browser.newContext({ baseURL: ORIGIN });
+    const bearerGetRes = await apiContext.request.get("/api/projects", {
+      headers: { authorization: `Bearer ${rawApiKey}` },
+    });
+    expect(bearerGetRes.status()).toBe(200);
+    const bearerGetJson = (await bearerGetRes.json()) as { projects: Array<{ name: string }> };
+    expect(bearerGetJson.projects.length).toBeGreaterThan(0);
+
+    const bearerPostRes = await apiContext.request.post("/api/projects", {
+      headers: { authorization: `Bearer ${rawApiKey}` },
+      data: { name: "E2E API Key Project", status: "active" },
+    });
+    expect(bearerPostRes.status()).toBe(201);
+    const bearerPostJson = (await bearerPostRes.json()) as { project: { id: string } };
+    const apiCreatedProjectId = bearerPostJson.project.id;
+
+    // Clean up API-key created project as Admin
+    const cleanupApiProject = await page.request.delete(`/api/projects/${apiCreatedProjectId}`, {
+      headers: { origin: ORIGIN },
+    });
+    expect(cleanupApiProject.status()).toBe(200);
+
+    // Verify Admin User Detail lists the key and allows emergency revocation
+    await page.goto("/dashboard/users/seed-user-demo-admin");
+    await expect(page.getByText("E2E Automation Key", { exact: true }).first()).toBeVisible();
+    await page.getByRole("button", { name: "Revoke key" }).first().click();
+    await expect(page.getByText(/Revoke API key .*E2E Automation Key/)).toBeVisible();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Revoke API key" }).click();
+    await expect(page.getByText('Revoked API key "E2E Automation Key".')).toBeVisible();
+
+    // Revoked key is rejected immediately with 401
+    const bearerAfterRevoke = await apiContext.request.get("/api/projects", {
+      headers: { authorization: `Bearer ${rawApiKey}` },
+    });
+    expect(bearerAfterRevoke.status()).toBe(401);
+    await apiContext.close();
 
     // 9. Profile & Preferences: Theme switching & Display Density persistence
     await sidebarNav.getByRole("link", { name: "Profile & Preferences", exact: true }).click();
@@ -497,6 +580,79 @@ test.describe("shadcn-better-admin smoke & security E2E", () => {
     // 11. Verify zero runtime console/page/CSP errors
     expect(pageErrors).toEqual([]);
     expect(consoleErrors).toEqual([]);
+  });
+
+  test("registers a WebAuthn passkey, signs in passwordlessly via Passkey, and removes it with audit coverage", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (error) => {
+      pageErrors.push(error.message);
+    });
+
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("WebAuthn.enable");
+    const { authenticatorId } = await cdp.send("WebAuthn.addVirtualAuthenticator", {
+      options: {
+        protocol: "ctap2",
+        transport: "internal",
+        hasResidentKey: true,
+        hasUserVerification: true,
+        isUserVerified: true,
+        automaticPresenceSimulation: true,
+      },
+    });
+
+    try {
+      // 1. Sign in as Demo Admin and register a passkey
+      await page.goto("/sign-in");
+      await page.getByRole("button", { name: "Demo login" }).click();
+      await expect(page).toHaveURL(/\/dashboard$/);
+
+      await page.goto("/dashboard/settings/security");
+      await expect(page.getByText("Passkeys & Security Keys")).toBeVisible();
+      await page.getByRole("button", { name: "Add passkey" }).click();
+      await page.getByLabel("Authenticator label").fill("E2E Virtual Touch ID");
+      await page.getByRole("button", { name: "Register passkey" }).click();
+      await expect(page.getByText("E2E Virtual Touch ID", { exact: true })).toBeVisible();
+      await expect(page.getByText("1 registered")).toBeVisible();
+
+      // 2. Sign out and sign back in using the Passkey button
+      const signOutRes = await page.request.post("/api/auth/sign-out", {
+        headers: { origin: ORIGIN },
+      });
+      expect(signOutRes.status()).toBe(200);
+
+      await page.goto("/sign-in");
+      await expect(page.getByRole("button", { name: "Sign in with Passkey" })).toBeVisible();
+      await page.getByRole("button", { name: "Sign in with Passkey" }).click();
+      await expect(page).toHaveURL(/\/dashboard$/);
+
+      // 3. Delete the passkey via AlertDialog
+      await page.goto("/dashboard/settings/security");
+      await expect(page.getByText("E2E Virtual Touch ID", { exact: true })).toBeVisible();
+      await page.getByRole("button", { name: "Delete", exact: true }).first().click();
+      await expect(page.getByText(/Remove passkey .*E2E Virtual Touch ID/)).toBeVisible();
+      await page.getByRole("alertdialog").getByRole("button", { name: "Remove passkey" }).click();
+      await expect(page.getByText("None registered")).toBeVisible();
+
+      // 4. Verify passkey audit events were recorded automatically
+      await page.goto("/dashboard/audit-logs");
+      await expect(page.getByText("Passkey removed").first()).toBeVisible();
+      await expect(page.getByText("Signed in with passkey").first()).toBeVisible();
+      await expect(page.getByText("Passkey registered").first()).toBeVisible();
+
+      expect(pageErrors).toEqual([]);
+      expect(consoleErrors).toEqual([]);
+    } finally {
+      await cdp
+        .send("WebAuthn.removeVirtualAuthenticator", { authenticatorId })
+        .catch(() => undefined);
+    }
   });
 
   test("enforces Better Auth rate limit (429) on password reset requests", async ({ request }) => {

@@ -18,6 +18,8 @@ POSTGRES_DB=shadcn_better_admin
 BETTER_AUTH_SECRET=$(openssl rand -base64 32)
 BETTER_AUTH_URL=https://admin.your-domain.com
 TRUST_PROXY=true
+RATE_LIMIT_STORAGE=database
+ENABLE_HIBP_CHECK=true
 DEMO_MODE=false
 EMAIL_PROVIDER=resend
 EMAIL_FROM="Ops Console <no-reply@your-domain.com>"
@@ -75,18 +77,21 @@ DATABASE_URL="postgresql://USER:PASS@DIRECT_HOST/neondb?sslmode=require" npm run
 
 In **Vercel Project Settings -> Environment Variables** (Production):
 
-| Variable                                              | Example Value                                                    | Required    |
-| ----------------------------------------------------- | ---------------------------------------------------------------- | ----------- |
-| `DATABASE_URL`                                        | `postgresql://...@ep-...pooler.neon.tech/neondb?sslmode=require` | Yes         |
-| `BETTER_AUTH_SECRET`                                  | Output of `openssl rand -base64 32`                              | Yes         |
-| `BETTER_AUTH_URL`                                     | `https://admin.your-domain.com`                                  | Yes         |
-| `TRUST_PROXY`                                         | `true` (Vercel overwrites `X-Forwarded-*` headers)               | Yes         |
-| `DEMO_MODE`                                           | `false`                                                          | Yes         |
-| `EMAIL_PROVIDER`                                      | `resend` or `smtp`                                               | Yes         |
-| `EMAIL_FROM`                                          | `Admin Console <no-reply@your-domain.com>`                       | Yes         |
-| `REQUIRE_EMAIL_VERIFICATION`                          | `true`                                                           | Recommended |
-| `RESEND_API_KEY`                                      | `re_...` (when `EMAIL_PROVIDER=resend`)                          | Conditional |
-| `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASS` | SMTP server credentials (when `EMAIL_PROVIDER=smtp`)             | Conditional |
+| Variable                                              | Example Value                                                     | Required    |
+| ----------------------------------------------------- | ----------------------------------------------------------------- | ----------- |
+| `DATABASE_URL`                                        | `postgresql://...@ep-...pooler.neon.tech/neondb?sslmode=require`  | Yes         |
+| `BETTER_AUTH_SECRET`                                  | Output of `openssl rand -base64 32`                               | Yes         |
+| `BETTER_AUTH_URL`                                     | `https://admin.your-domain.com`                                   | Yes         |
+| `TRUST_PROXY`                                         | `true` (Vercel overwrites `X-Forwarded-*` headers)                | Yes         |
+| `RATE_LIMIT_STORAGE`                                  | `database` (shares rate-limit buckets across serverless/replicas) | Recommended |
+| `ENABLE_HIBP_CHECK`                                   | `true` (k-anonymity Have I Been Pwned password check)             | Recommended |
+| `PASSKEY_RP_ID`                                       | `your-domain.com` (optional; defaults to `BETTER_AUTH_URL` host)  | Optional    |
+| `DEMO_MODE`                                           | `false`                                                           | Yes         |
+| `EMAIL_PROVIDER`                                      | `resend` or `smtp`                                                | Yes         |
+| `EMAIL_FROM`                                          | `Admin Console <no-reply@your-domain.com>`                        | Yes         |
+| `REQUIRE_EMAIL_VERIFICATION`                          | `true`                                                            | Recommended |
+| `RESEND_API_KEY`                                      | `re_...` (when `EMAIL_PROVIDER=resend`)                           | Conditional |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASS` | SMTP server credentials (when `EMAIL_PROVIDER=smtp`)              | Conditional |
 
 > **Serverless pool tip:** Set `DATABASE_POOL_MAX=5` on Vercel Functions to avoid exhausting Neon connection limits across concurrent invocations.
 
@@ -110,5 +115,6 @@ Complete every item before granting production access:
 - [ ] **Real transactional email configured:** Switch `EMAIL_PROVIDER` from `"console"` to `"resend"` or `"smtp"`, verify your SPF/DKIM/DMARC domain records, and test both password reset and user invitation flows.
 - [ ] **Email verification enabled (recommended):** Set `REQUIRE_EMAIL_VERIFICATION="true"` if public `/sign-up` is enabled.
 - [ ] **Bootstrap the first real admin:** Register your real administrator account, promote it directly in PostgreSQL (`UPDATE "user" SET role = 'admin', email_verified = true WHERE email = 'you@your-domain.com';`), and enable TOTP 2FA + store backup codes immediately.
-- [ ] **Multi-replica rate limiting:** Better Auth defaults to `rateLimit.storage: "memory"`, which is scoped per process. For multi-replica deployments, configure Redis (`secondaryStorage`) or `storage: "database"` in `src/lib/auth.ts`.
+- [ ] **Multi-replica rate limiting:** Set `RATE_LIMIT_STORAGE="database"` so Better Auth shares rate-limit buckets across all instances via the `rate_limit` table (the default `"memory"` storage is scoped per Node.js process).
+- [ ] **Breached-password check (recommended):** Set `ENABLE_HIBP_CHECK="true"` to screen new, reset, and updated passwords against Have I Been Pwned using k-anonymity (only a 5-character SHA-1 prefix is sent).
 - [ ] **Verify security headers over HTTPS:** Confirm responses include `Strict-Transport-Security`, per-request nonce `Content-Security-Policy`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, and `Permissions-Policy`.

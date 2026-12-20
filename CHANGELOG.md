@@ -4,6 +4,26 @@ All notable changes to **shadcn-better-admin** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-20
+
+### Added
+
+- **Passkeys / WebAuthn (`@better-auth/passkey`):**
+  - Dual-dialect `passkey` Drizzle table (`src/db/schema.sqlite.ts` and `src/db/schema.pg.ts`), server plugin (`passkey()`), and client plugin (`passkeyClient()`).
+  - Passwordless **"Sign in with Passkey"** flow on `/sign-in` (auto-detected via `PublicKeyCredential`) and **"Passkeys & Security Keys"** management card in `/dashboard/settings/security` (register with custom label, list synced/device badges, delete with `AlertDialog`).
+  - Security controls: suspended users are blocked from minting sessions via Passkey (`afterVerification`), passkey mutations return `403` while impersonating, `/passkey/verify-authentication` is explicitly rate-limited (`10/60s`), and registration/sign-in/removal emit automatic audit events (`security.passkey_added`, `auth.passkey_sign_in`, `security.passkey_removed`).
+- **Scoped Hashed API Keys (`/dashboard/settings/api-keys`):**
+  - Zero-dependency `sba_`-prefixed Bearer tokens stored strictly as SHA-256 digests (`api_key` table) and verified with `crypto.timingSafeEqual`.
+  - Copy-once key reveal dialog, configurable scopes (`projects:read`, `projects:write`), expiration presets (`30d`, `90d`, `365d`, `never`), active-key cap (25/user), RBAC owner role ceiling, and immediate revocation with `AlertDialog`.
+  - Machine-to-machine `Authorization: Bearer sba_...` authentication on `GET /api/projects` and `POST /api/projects` with `lastUsedAt` tracking and audit attribution (`apiKeyId` + `apiKeyPrefix`).
+  - Admin visibility and emergency key revocation on `/dashboard/users/[id]` (`DELETE /api/users/[id]/api-keys/[keyId]`, audit event `api_key.revoked_by_admin`), plus impersonation `403` isolation on `/api/security/api-keys/**`.
+- **Database-Backed Distributed Rate Limiting & Optional HIBP Check:**
+  - Dual-dialect `rate_limit` table (`bigint` ms timestamp on PostgreSQL) toggled via `RATE_LIMIT_STORAGE="database"` for multi-replica deployments (`memory` default in dev; CI verifies both SQLite `memory` and PostgreSQL 16 `database`).
+  - Opt-in Have I Been Pwned k-anonymity breached-password screening via `ENABLE_HIBP_CHECK="true"` using Better Auth's built-in `haveIBeenPwned()` plugin.
+- **Tests & Documentation:**
+  - Added `src/lib/__tests__/api-keys.test.ts` (real in-memory SQLite Drizzle coverage for hashing, `timingSafeEqual`, scopes, RBAC ceiling, expiry, revocation, and banned owners), expanded `security.test.ts` and `core.test.ts`, and added Playwright E2E coverage for API keys (cookieless Bearer + admin revocation + impersonation lock) and real WebAuthn Passkeys via Chromium CDP Virtual Authenticator.
+  - Updated `.env.example`, `docker-compose.yml`, `.github/workflows/ci.yml`, `AGENTS.md`, `README.md`, and `docs/deploy.md`.
+
 ## [0.1.1] - 2026-12-20
 
 ### Added
