@@ -36,7 +36,7 @@ Startup sequence:
 
 1. `postgres` boots PostgreSQL 16 and passes its `pg_isready` health check.
 2. `migrate` pushes the Drizzle PostgreSQL schema (`src/db/schema.pg.ts`) and exits cleanly.
-3. `app` starts the minimal standalone Next.js server as non-root user `nextjs` on port `3000`.
+3. `app` starts the minimal standalone Next.js server as non-root user `nextjs` on port `3000`, monitored via `GET /api/health` (verifies database readiness and returns `200` / `503` with `Cache-Control: no-store`).
 
 ### 3. Optional: Single-container build
 

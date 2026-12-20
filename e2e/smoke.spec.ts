@@ -48,6 +48,19 @@ test.describe("shadcn-better-admin smoke & security E2E", () => {
     expect(headers["referrer-policy"]).toBe("strict-origin-when-cross-origin");
     // Production server (next start) emits HSTS
     expect(headers["strict-transport-security"]).toContain("max-age=");
+
+    // Readiness healthcheck endpoint responds 200 with no-store and active DB dialect
+    const healthRes = await page.request.get("/api/health");
+    expect(healthRes.status()).toBe(200);
+    expect(healthRes.headers()["cache-control"]).toContain("no-store");
+    const healthJson = (await healthRes.json()) as {
+      status: string;
+      database: string;
+      dialect: string;
+    };
+    expect(healthJson.status).toBe("ok");
+    expect(healthJson.database).toBe("ok");
+    expect(["sqlite", "pg"]).toContain(healthJson.dialect);
   });
 
   test("exercises full Demo Admin console workflow, invites, user detail recovery, Projects CRUD + RBAC, impersonation isolation, and last-admin protection with 0 console errors", async ({
