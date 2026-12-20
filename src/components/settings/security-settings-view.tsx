@@ -5,6 +5,7 @@ import { AlertCircle, Laptop, Loader2, LogOut, RefreshCw, Smartphone, Trash2 } f
 import { toast } from "sonner";
 import { authClient } from "@/lib/auth-client";
 import { formatDateTime, formatRelativeTime, parseUserAgent } from "@/lib/utils";
+import { PasskeysCard, type PasskeyListItem } from "@/components/settings/passkeys-card";
 import { TwoFactorCard } from "@/components/settings/two-factor-card";
 import { PageHeader } from "@/components/shell/page-header";
 import {
@@ -39,6 +40,7 @@ interface SecuritySettingsViewProps {
   twoFactorEnabled: boolean;
   isImpersonating: boolean;
   initialSessions: ActiveSessionItem[];
+  initialPasskeys: PasskeyListItem[];
 }
 
 const IMPERSONATION_LOCK_REASON =
@@ -48,6 +50,7 @@ export function SecuritySettingsView({
   twoFactorEnabled,
   isImpersonating,
   initialSessions,
+  initialPasskeys,
 }: SecuritySettingsViewProps) {
   // Password change state
   const [currentPassword, setCurrentPassword] = React.useState("");
@@ -180,7 +183,7 @@ export function SecuritySettingsView({
       <div className="space-y-5">
         <PageHeader
           title="Account Security"
-          description="Manage TOTP two-factor authentication, backup recovery codes, password credentials, and active sessions."
+          description="Manage TOTP two-factor authentication, passkeys, backup recovery codes, password credentials, and active sessions."
         />
 
         {isImpersonating && (
@@ -190,14 +193,18 @@ export function SecuritySettingsView({
           >
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
             <span>
-              Account security controls (2FA, password changes, and session revocations) are locked
-              while impersonating another user. Stop impersonating to restore normal access.
+              Account security controls (2FA, passkeys, password changes, and session revocations)
+              are locked while impersonating another user. Stop impersonating to restore normal
+              access.
             </span>
           </div>
         )}
 
         {/* 2FA TOTP + Backup Codes */}
         <TwoFactorCard initialEnabled={twoFactorEnabled} isImpersonating={isImpersonating} />
+
+        {/* Passkeys / WebAuthn */}
+        <PasskeysCard initialPasskeys={initialPasskeys} isImpersonating={isImpersonating} />
 
         {/* Change Password */}
         <Card>

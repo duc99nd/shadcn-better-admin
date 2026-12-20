@@ -3,7 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AlertCircle, Eye, EyeOff, KeyRound, Loader2 } from "lucide-react";
+import { AlertCircle, Eye, EyeOff, Fingerprint, KeyRound, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { authClient } from "@/lib/auth-client";
 import type { ConfiguredOAuthProviders } from "@/lib/env";
@@ -25,6 +25,16 @@ interface SignInFormProps {
   initialError?: string;
 }
 
+const emptySubscribe = () => () => {};
+
+function useWebAuthnSupported(): boolean {
+  return React.useSyncExternalStore(
+    emptySubscribe,
+    () => typeof window !== "undefined" && typeof window.PublicKeyCredential !== "undefined",
+    () => false
+  );
+}
+
 export function SignInForm({
   demoCredentials,
   oauthProviders,
@@ -33,11 +43,13 @@ export function SignInForm({
 }: SignInFormProps) {
   const router = useRouter();
   const safeRedirect = getSafeCallbackUrl(callbackUrl);
+  const webAuthnSupported = useWebAuthnSupported();
 
   const [email, setEmail] = React.useState("");
   const [password, setPassword] = React.useState("");
   const [showPassword, setShowPassword] = React.useState(false);
   const [isSubmitting, setIsSubmitting] = React.useState(false);
+  const [passkeyLoading, setPasskeyLoading] = React.useState(false);
   const [oauthLoading, setOauthLoading] = React.useState<"github" | "google" | null>(null);
   const [resendingVerification, setResendingVerification] = React.useState(false);
   const [needsVerification, setNeedsVerification] = React.useState(false);
@@ -112,6 +124,27 @@ export function SignInForm({
     await submitCredentials(demoCredentials.email, demoCredentials.password);
   }
 
+  async function handlePasskeySignIn() {
+    setErrorMessage(null);
+    setNeedsVerification(false);
+    setPasskeyLoading(true);
+    try {
+      const result = await authClient.signIn.passkey();
+      if (result.error) {
+        setErrorMessage(result.error.message ?? "Passkey authentication was cancelled or failed.");
+        setPasskeyLoading(false);
+        return;
+      }
+
+      toast.success("Signed in with passkey.");
+      router.push(safeRedirect);
+      router.refresh();
+    } catch {
+      setErrorMessage("Unable to authenticate with a passkey right now.");
+      setPasskeyLoading(false);
+    }
+  }
+
   async function handleOAuth(provider: "github" | "google") {
     setErrorMessage(null);
     setOauthLoading(provider);
@@ -151,6 +184,7 @@ export function SignInForm({
   }
 
   const hasOAuth = oauthProviders.github || oauthProviders.google;
+  const anyBusy = isSubmitting || passkeyLoading || oauthLoading !== null;
 
   return (
     <div className="space-y-5">
@@ -266,13 +300,13 @@ export function SignInForm({
           </div>
         </div>
 
-        <Button type="submit" className="w-full" disabled={isSubmitting}>
+        <Button type="submit" className="w-full" disabled={anyBusy}>
           {isSubmitting && <Loader2 className="h-4 w-4 animate-spin" />}
           {isSubmitting ? "Signing in..." : "Sign in"}
         </Button>
       </form>
 
-      {hasOAuth && (
+      {(webAuthnSupported || hasOAuth) && (
         <>
           <div className="relative flex items-center">
             <Separator className="flex-1" />
@@ -282,28 +316,49 @@ export function SignInForm({
             <Separator className="flex-1" />
           </div>
 
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            {oauthProviders.github && (
+          <div className="space-y-2">
+            {webAuthnSupported && (
               <Button
                 type="button"
                 variant="outline"
-                onClick={() => handleOAuth("github")}
-                disabled={isSubmitting || oauthLoading !== null}
+                className="w-full"
+                onClick={() => void handlePasskeySignIn()}
+                disabled={anyBusy}
               >
-                {oauthLoading === "github" && <Loader2 className="h-4 w-4 animate-spin" />}
-                GitHub
+                {passkeyLoading ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Fingerprint className="h-4 w-4" />
+                )}
+                {passkeyLoading ? "Waiting for passkey..." : "Sign in with Passkey"}
               </Button>
             )}
-            {oauthProviders.google && (
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => handleOAuth("google")}
-                disabled={isSubmitting || oauthLoading !== null}
-              >
-                {oauthLoading === "google" && <Loader2 className="h-4 w-4 animate-spin" />}
-                Google
-              </Button>
+
+            {hasOAuth && (
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {oauthProviders.github && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => handleOAuth("github")}
+                    disabled={anyBusy}
+                  >
+                    {oauthLoading === "github" && <Loader2 className="h-4 w-4 animate-spin" />}
+                    GitHub
+                  </Button>
+                )}
+                {oauthProviders.google && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => handleOAuth("google")}
+                    disabled={anyBusy}
+                  >
+                    {oauthLoading === "google" && <Loader2 className="h-4 w-4 animate-spin" />}
+                    Google
+                  </Button>
+                )}
+              </div>
             )}
           </div>
         </>
