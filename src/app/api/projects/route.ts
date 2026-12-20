@@ -3,6 +3,8 @@ import { NextResponse } from "next/server";
 import { asc, count, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { project, user } from "@/db/schema";
+import { authenticateApiKey, hasBearerAuthorization } from "@/lib/api-keys";
+import { extractRequestContext, recordAuditLog } from "@/lib/audit";
 import { requireActiveSession, verifySameOrigin } from "@/lib/auth-guard";
 import { canCreateProjects } from "@/lib/permissions";
 import {
@@ -19,10 +21,18 @@ import {
 } from "@/lib/projects-query";
 
 export async function GET(request: Request) {
-  // Every signed-in role may read projects (RBAC: viewer = read).
-  const guard = await requireActiveSession();
-  if (!guard.ok) {
-    return guard.response;
+  // Support scoped Bearer API keys (`projects:read`) alongside cookie sessions.
+  if (hasBearerAuthorization(request)) {
+    const apiKeyAuth = await authenticateApiKey(db, request, "projects:read");
+    if (!apiKeyAuth.ok) {
+      return NextResponse.json({ error: apiKeyAuth.error }, { status: apiKeyAuth.status });
+    }
+  } else {
+    // Every signed-in role may read projects (RBAC: viewer = read).
+    const guard = await requireActiveSession();
+    if (!guard.ok) {
+      return guard.response;
+    }
   }
 
   const { searchParams } = new URL(request.url);
@@ -88,21 +98,84 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const originCheck = verifySameOrigin(request);
-  if (!originCheck.ok) {
-    return originCheck.response;
-  }
+  let actorUserId: string;
+  let recordCreateAudit: (
+    id: string,
+    payload: { name: string; status: ProjectStatus; ownerId: string | null }
+  ) => Promise<void>;
 
-  const guard = await requireActiveSession();
-  if (!guard.ok) {
-    return guard.response;
-  }
+  if (hasBearerAuthorization(request)) {
+    // Bearer token requests do not rely on ambient browser cookies, so CSRF origin checks
+    // do not apply; instead enforce SHA-256 key verification, scope, and owner RBAC ceiling.
+    const apiKeyAuth = await authenticateApiKey(db, request, "projects:write");
+    if (!apiKeyAuth.ok) {
+      return NextResponse.json({ error: apiKeyAuth.error }, { status: apiKeyAuth.status });
+    }
+    if (!canCreateProjects(apiKeyAuth.user.role)) {
+      return NextResponse.json(
+        { error: "Forbidden: API key owner role does not have permission to create projects" },
+        { status: 403 }
+      );
+    }
+    actorUserId = apiKeyAuth.user.id;
+    recordCreateAudit = async (id, payload) => {
+      const { ipAddress, userAgent } = extractRequestContext(request.headers);
+      await recordAuditLog({
+        action: "project.created",
+        category: "projects",
+        severity: "info",
+        actorId: apiKeyAuth.user.id,
+        actorEmail: apiKeyAuth.user.email,
+        actorName: apiKeyAuth.user.name,
+        targetType: "project",
+        targetId: id,
+        targetLabel: payload.name,
+        ipAddress,
+        userAgent,
+        metadata: {
+          name: payload.name,
+          status: payload.status,
+          ownerId: payload.ownerId,
+          authMethod: "api_key",
+          apiKeyId: apiKeyAuth.apiKey.id,
+          apiKeyPrefix: apiKeyAuth.apiKey.keyPrefix,
+        },
+      });
+    };
+  } else {
+    const originCheck = verifySameOrigin(request);
+    if (!originCheck.ok) {
+      return originCheck.response;
+    }
 
-  if (!canCreateProjects(guard.session.user.role)) {
-    return NextResponse.json(
-      { error: "Forbidden: you do not have permission to create projects" },
-      { status: 403 }
-    );
+    const guard = await requireActiveSession();
+    if (!guard.ok) {
+      return guard.response;
+    }
+
+    if (!canCreateProjects(guard.session.user.role)) {
+      return NextResponse.json(
+        { error: "Forbidden: you do not have permission to create projects" },
+        { status: 403 }
+      );
+    }
+
+    actorUserId = guard.session.user.id;
+    recordCreateAudit = async (id, payload) => {
+      await guard.recordAudit(request, {
+        action: "project.created",
+        category: "projects",
+        severity: "info",
+        targetType: "project",
+        targetId: id,
+        targetLabel: payload.name,
+        metadata: {
+          name: payload.name,
+          status: payload.status,
+          ownerId: payload.ownerId,
+        },
+      });
+    };
   }
 
   let body: unknown;
@@ -123,7 +196,7 @@ export async function POST(request: Request) {
     );
   }
 
-  const ownerId = parsed.data.ownerId === undefined ? guard.session.user.id : parsed.data.ownerId;
+  const ownerId = parsed.data.ownerId === undefined ? actorUserId : parsed.data.ownerId;
   if (ownerId !== null) {
     const [owner] = await db
       .select({ id: user.id })
@@ -147,18 +220,10 @@ export async function POST(request: Request) {
     updatedAt: now,
   });
 
-  await guard.recordAudit(request, {
-    action: "project.created",
-    category: "projects",
-    severity: "info",
-    targetType: "project",
-    targetId: id,
-    targetLabel: parsed.data.name,
-    metadata: {
-      name: parsed.data.name,
-      status: parsed.data.status,
-      ownerId,
-    },
+  await recordCreateAudit(id, {
+    name: parsed.data.name,
+    status: parsed.data.status,
+    ownerId,
   });
 
   const [created] = await db

@@ -1,6 +1,8 @@
 import { and, desc, eq, gt, or } from "drizzle-orm";
 import type { db as defaultDb } from "@/db";
 import { account, auditLog, session as sessionTable, twoFactor, user } from "@/db/schema";
+import type { ApiKeyItem } from "@/lib/api-key-constants";
+import { listUserApiKeys } from "@/lib/api-keys";
 import { sendEmail, type EmailDependencies, type SendEmailResult } from "@/lib/email";
 import { renderPasswordResetEmail } from "@/lib/email-templates";
 import { createPasswordResetToken } from "@/lib/password-tokens";
@@ -52,6 +54,7 @@ export interface UserDetailAuditEvent {
 export interface UserDetailPayload {
   user: UserDetailProfile;
   sessions: UserDetailSession[];
+  apiKeys: ApiKeyItem[];
   auditLogs: UserDetailAuditEvent[];
 }
 
@@ -98,7 +101,7 @@ export async function loadUserDetail(
   }
 
   const now = new Date();
-  const [activeSessions, scopedLogs] = await Promise.all([
+  const [activeSessions, userApiKeys, scopedLogs] = await Promise.all([
     database
       .select({
         id: sessionTable.id,
@@ -112,6 +115,7 @@ export async function loadUserDetail(
       .from(sessionTable)
       .where(and(eq(sessionTable.userId, target.id), gt(sessionTable.expiresAt, now)))
       .orderBy(desc(sessionTable.updatedAt)),
+    listUserApiKeys(database, target.id),
     database
       .select({
         id: auditLog.id,
@@ -157,6 +161,7 @@ export async function loadUserDetail(
       updatedAt: row.updatedAt.toISOString(),
       expiresAt: row.expiresAt.toISOString(),
     })),
+    apiKeys: userApiKeys,
     auditLogs: scopedLogs.map((row) => ({
       id: row.id,
       action: row.action,

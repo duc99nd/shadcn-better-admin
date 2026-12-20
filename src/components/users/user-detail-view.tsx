@@ -23,6 +23,7 @@ import {
   UserCog,
 } from "lucide-react";
 import { toast } from "sonner";
+import { getApiKeyStatus, type ApiKeyItem } from "@/lib/api-key-constants";
 import { getAuditActionLabel } from "@/lib/audit-constants";
 import { ROLE_META } from "@/lib/permissions";
 import type {
@@ -117,6 +118,9 @@ export function UserDetailView({
   );
   const [revokeAllOpen, setRevokeAllOpen] = React.useState(false);
   const [sessionBusy, setSessionBusy] = React.useState(false);
+
+  const [revokeApiKeyTarget, setRevokeApiKeyTarget] = React.useState<ApiKeyItem | null>(null);
+  const [apiKeyBusy, setApiKeyBusy] = React.useState(false);
 
   const [selectedLog, setSelectedLog] = React.useState<UserDetailAuditEvent | null>(null);
 
@@ -253,6 +257,29 @@ export function UserDetailView({
       toast.error("Network error while revoking sessions.");
     } finally {
       setSessionBusy(false);
+    }
+  }
+
+  async function handleRevokeApiKey() {
+    if (!revokeApiKeyTarget) return;
+    setApiKeyBusy(true);
+    try {
+      const response = await fetch(
+        `/api/users/${targetUser.id}/api-keys/${revokeApiKeyTarget.id}`,
+        { method: "DELETE" }
+      );
+      const json = (await response.json()) as { error?: string };
+      if (!response.ok) {
+        toast.error(json.error ?? "Failed to revoke API key.");
+        return;
+      }
+      toast.success(`Revoked API key "${revokeApiKeyTarget.name}".`);
+      setRevokeApiKeyTarget(null);
+      await refreshDetail();
+    } catch {
+      toast.error("Network error while revoking API key.");
+    } finally {
+      setApiKeyBusy(false);
     }
   }
 
@@ -609,6 +636,96 @@ export function UserDetailView({
         </CardContent>
       </Card>
 
+      {/* API Keys */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            API Keys
+            <Badge variant="secondary" className="font-mono tabular-nums">
+              {data.apiKeys.filter((k) => getApiKeyStatus(k) === "active").length} active
+            </Badge>
+          </CardTitle>
+          <CardDescription>
+            Hashed Bearer tokens issued by this account. Administrators can revoke compromised keys
+            immediately.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="p-0">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead className="pl-4">Name &amp; Prefix</TableHead>
+                <TableHead>Scopes</TableHead>
+                <TableHead>Status</TableHead>
+                <TableHead className="hidden md:table-cell">Last Used</TableHead>
+                <TableHead className="pr-4 text-right">Action</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {data.apiKeys.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={5} className="h-20 text-center text-xs text-muted-foreground">
+                    No API keys created for this user.
+                  </TableCell>
+                </TableRow>
+              ) : (
+                data.apiKeys.map((keyItem) => {
+                  const status = getApiKeyStatus(keyItem);
+                  return (
+                    <TableRow key={keyItem.id}>
+                      <TableCell className="pl-4">
+                        <div className="min-w-0">
+                          <p className="truncate font-medium text-foreground">{keyItem.name}</p>
+                          <p className="font-mono text-[11px] text-muted-foreground">
+                            {keyItem.keyPrefix}••••••••
+                          </p>
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        <div className="flex flex-wrap gap-1">
+                          {keyItem.scopes.map((scope) => (
+                            <Badge
+                              key={scope}
+                              variant="secondary"
+                              className="font-mono text-[11px]"
+                            >
+                              {scope}
+                            </Badge>
+                          ))}
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        {status === "active" ? (
+                          <Badge variant="success">Active</Badge>
+                        ) : status === "expired" ? (
+                          <Badge variant="warning">Expired</Badge>
+                        ) : (
+                          <Badge variant="secondary">Revoked</Badge>
+                        )}
+                      </TableCell>
+                      <TableCell className="hidden font-mono text-xs text-muted-foreground tabular-nums md:table-cell">
+                        {keyItem.lastUsedAt ? formatRelativeTime(keyItem.lastUsedAt) : "Never"}
+                      </TableCell>
+                      <TableCell className="pr-4 text-right">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={status === "revoked" || apiKeyBusy}
+                          onClick={() => setRevokeApiKeyTarget(keyItem)}
+                        >
+                          {status === "revoked" ? "Revoked" : "Revoke key"}
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })
+              )}
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card>
+
       {/* User-Scoped Audit Trail */}
       <Card>
         <CardHeader>
@@ -858,6 +975,44 @@ export function UserDetailView({
             >
               {sessionBusy && <Loader2 className="h-4 w-4 animate-spin" />}
               Revoke all
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Revoke User API Key AlertDialog */}
+      <AlertDialog
+        open={Boolean(revokeApiKeyTarget)}
+        onOpenChange={(open) => {
+          if (!open) setRevokeApiKeyTarget(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              Revoke API key &ldquo;{revokeApiKeyTarget?.name}&rdquo;?
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              Token prefix{" "}
+              <span className="font-mono text-foreground">
+                {revokeApiKeyTarget?.keyPrefix}••••••••
+              </span>{" "}
+              owned by <span className="font-mono text-foreground">{targetUser.email}</span> will be
+              revoked immediately and an audit event will be recorded.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={apiKeyBusy}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={apiKeyBusy}
+              onClick={(event) => {
+                event.preventDefault();
+                void handleRevokeApiKey();
+              }}
+            >
+              {apiKeyBusy && <Loader2 className="h-4 w-4 animate-spin" />}
+              Revoke API key
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

@@ -2,6 +2,7 @@ import type { LucideIcon } from "lucide-react";
 import {
   FileClock,
   FolderKanban,
+  KeyRound,
   LayoutDashboard,
   ShieldCheck,
   SlidersHorizontal,
@@ -64,7 +65,13 @@ export const NAV_GROUPS: NavGroup[] = [
         title: "Security & 2FA",
         href: "/dashboard/settings/security",
         icon: ShieldCheck,
-        description: "TOTP authenticator, backup codes, password, and sessions",
+        description: "TOTP authenticator, passkeys, backup codes, password, and sessions",
+      },
+      {
+        title: "API Keys",
+        href: "/dashboard/settings/api-keys",
+        icon: KeyRound,
+        description: "Scoped Bearer tokens for scripts, webhooks, and CI automation",
       },
       {
         title: "Profile & Preferences",
@@ -92,6 +99,11 @@ const ROUTE_BREADCRUMBS: Record<string, BreadcrumbItem[]> = {
     { label: "Dashboard", href: "/dashboard" },
     { label: "Settings" },
     { label: "Security & 2FA" },
+  ],
+  "/dashboard/settings/api-keys": [
+    { label: "Dashboard", href: "/dashboard" },
+    { label: "Settings" },
+    { label: "API Keys" },
   ],
   "/dashboard/settings/profile": [
     { label: "Dashboard", href: "/dashboard" },
