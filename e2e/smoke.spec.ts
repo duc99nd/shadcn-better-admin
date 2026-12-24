@@ -567,6 +567,8 @@ test.describe("shadcn-better-admin smoke & security E2E", () => {
 
     await page.getByRole("button", { name: /Compact/i }).click();
     await expect(page.locator("html")).toHaveAttribute("data-density", "compact");
+    // The attribute changes before the PATCH finishes, and reloading earlier would abort the save.
+    await expect(page.getByText("Display density set to compact.")).toBeVisible();
     await page.reload();
     await expect(page.locator("html")).toHaveAttribute("data-density", "compact");
     await page.getByRole("button", { name: /Comfortable/i }).click();
