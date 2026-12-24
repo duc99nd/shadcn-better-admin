@@ -23,6 +23,12 @@ const databaseUrl =
   process.env.DATABASE_URL?.trim() || readDatabaseUrlFromEnvFiles() || "file:./data/app.db";
 const isPostgres = /^postgres(ql)?:\/\//i.test(databaseUrl);
 
+// SQLite creates the database file but not its folder, which is missing in a fresh clone.
+const sqliteFile = databaseUrl.replace(/^file:/, "");
+if (!isPostgres && databaseUrl.startsWith("file:") && sqliteFile !== ":memory:") {
+  fs.mkdirSync(path.dirname(path.resolve(process.cwd(), sqliteFile)), { recursive: true });
+}
+
 export default defineConfig({
   schema: isPostgres ? "./src/db/schema.pg.ts" : "./src/db/schema.sqlite.ts",
   out: isPostgres ? "./drizzle/pg" : "./drizzle/sqlite",
