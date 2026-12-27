@@ -118,7 +118,7 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Scan AGENTS.md, CLAUDE.md, and .agents/skills
-        uses: duc99nd/skillguard@v0.1.0
+        uses: duc99nd/skillguard@v0.1.5
         with:
           path: "."
           fail-on: "high"
